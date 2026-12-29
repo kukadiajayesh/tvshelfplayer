@@ -1,0 +1,148 @@
+package com.harvi.pcvideos.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Button
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import com.harvi.pcvideos.data.PcConfig
+import kotlinx.coroutines.launch
+
+/** Asks for the PC's address and account, and only saves them once they work. */
+@Composable
+fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, onDone: () -> Unit) {
+  var host by remember { mutableStateOf(current.host) }
+  var username by remember { mutableStateOf(current.username) }
+  var password by remember { mutableStateOf(current.password) }
+  var shares by remember { mutableStateOf(current.shares) }
+  var isConnecting by remember { mutableStateOf(false) }
+  var error by remember { mutableStateOf<String?>(null) }
+  val scope = rememberCoroutineScope()
+  val first = remember { FocusRequester() }
+  LaunchedEffect(Unit) { first.requestFocus() }
+
+  fun submit() {
+    if (isConnecting) return
+    if (host.isBlank()) {
+      error = "Enter the PC's IP address."
+      return
+    }
+    isConnecting = true
+    error = null
+    scope.launch {
+      error = connect(PcConfig(host.trim(), username.trim(), password, shares.trim()))
+      isConnecting = false
+      if (error == null) onDone()
+    }
+  }
+
+  Row(
+    Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = EdgeH, vertical = EdgeV),
+    horizontalArrangement = Arrangement.spacedBy(56.dp),
+  ) {
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text("Connect to your PC", Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.headlineMedium)
+      Field("IP address of the PC", host, { host = it }, Modifier.focusRequester(first), KeyboardType.Uri)
+      Field("Windows username or account email", username, { username = it })
+      Field("Password", password, { password = it }, keyboardType = KeyboardType.Password)
+      Field("Share names (optional, separated by commas)", shares, { shares = it }, imeAction = ImeAction.Done)
+      Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Button(onClick = ::submit) { Text(if (isConnecting) "Connecting…" else "Connect") }
+        error?.let { Text(it, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+      }
+    }
+    Column(Modifier.weight(0.8f).padding(top = 52.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+      Hint("Find the IP address", "On the PC, open Command Prompt, type ipconfig and read the line “IPv4 Address”.")
+      Hint("Share a drive", "Right-click the drive, then Properties, Sharing, Advanced Sharing. Tick “Share this folder”.")
+      Hint("What you will see", "Only videos in the Downloads folder of each shared drive, such as D:\\Downloads.")
+    }
+  }
+}
+
+@Composable
+private fun Hint(title: String, text: String) {
+  Column {
+    Text(title, style = MaterialTheme.typography.titleMedium)
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+  }
+}
+
+@Composable
+private fun Field(
+  label: String,
+  value: String,
+  onChange: (String) -> Unit,
+  modifier: Modifier = Modifier,
+  keyboardType: KeyboardType = KeyboardType.Text,
+  imeAction: ImeAction = ImeAction.Next,
+) {
+  val focus = LocalFocusManager.current
+  val keyboard = LocalSoftwareKeyboardController.current
+  val colors = MaterialTheme.colorScheme
+  OutlinedTextField(
+    value = value,
+    onValueChange = onChange,
+    // A text field would otherwise keep up, down and OK for itself and trap a remote control.
+    modifier = modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+      val action: (() -> Unit)? = when (event.key) {
+        Key.DirectionUp -> ({ focus.moveFocus(FocusDirection.Up) })
+        Key.DirectionDown -> ({ focus.moveFocus(FocusDirection.Down) })
+        Key.DirectionCenter -> ({ keyboard?.show() })
+        else -> null
+      }
+      if (action != null && event.type == KeyEventType.KeyDown) action()
+      action != null
+    },
+    label = { androidx.compose.material3.Text(label) },
+    singleLine = true,
+    visualTransformation = if (keyboardType == KeyboardType.Password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+    keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = keyboardType, imeAction = imeAction),
+    keyboardActions = KeyboardActions(
+      onNext = { focus.moveFocus(FocusDirection.Down) },
+      onDone = { keyboard?.hide(); focus.moveFocus(FocusDirection.Down) },
+    ),
+    colors = OutlinedTextFieldDefaults.colors(
+      focusedTextColor = colors.onSurface,
+      unfocusedTextColor = colors.onSurface,
+      focusedBorderColor = colors.primary,
+      unfocusedBorderColor = colors.onSurfaceVariant,
+      focusedLabelColor = colors.primary,
+      unfocusedLabelColor = colors.onSurfaceVariant,
+      cursorColor = colors.primary,
+    ),
+  )
+}

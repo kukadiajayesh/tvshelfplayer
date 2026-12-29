@@ -1,0 +1,10 @@
+# Copy to connection.properties, fill in, and rebuild. Values are taken literally (no quotes, no escaping).
+# Anything saved on the TV's Connection screen takes priority over this file.
+
+# IP address of the PC. Safer than its name, which many TVs cannot look up.
+host=192.168.1.20
+# Windows account that can open the shares. For a Microsoft account, use its email address.
+username=
+password=
+# Optional. Comma-separated share names. Leave empty to find every shared drive automatically.
+shares=
