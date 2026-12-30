@@ -34,7 +34,7 @@ object DriveTree {
 
   private fun folder(id: String, name: String, children: Map<String?, List<DriveFile>>, depth: Int): Folder {
     val entries = children[id].orEmpty()
-    val videoFiles = entries.filter { it.isVideo() && !DownloadsScanner.isSample(it.name) }
+    val videoFiles = entries.filter { it.isVideo() && !DownloadsScanner.isSample(it.name) && !DownloadsScanner.isCode(it.name, it.sizeBytes) }
     val subtitleFiles = entries.filter { it.name.extension() in DownloadsScanner.SUBTITLE_EXTENSIONS }
     val videos = videoFiles.map { file ->
       // Drive allows videos without an extension, and the name rules expect one to drop.
@@ -53,7 +53,7 @@ object DriveTree {
     }
     val folders = if (depth >= MAX_DEPTH) emptyList() else entries
       // A leading dot marks a hidden folder, as on the PC.
-      .filter { it.mimeType == FOLDER_TYPE && !it.name.startsWith('.') && !it.name.equals("sample", ignoreCase = true) }
+      .filter { it.mimeType == FOLDER_TYPE && !it.name.startsWith('.') && !DownloadsScanner.isSkipped(it.name) }
       .map { folder(it.id, VideoTitle.parse("${it.name}.").name, children, depth + 1) }
       .filter { it.videoCount > 0 }
     // As on the PC, a folder holding a single video is just wrapping for it.

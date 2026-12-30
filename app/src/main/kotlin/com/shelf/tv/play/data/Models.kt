@@ -9,6 +9,10 @@ data class PcConfig(
   val shares: String = "",
 ) {
   val isComplete get() = host.isNotBlank()
+  /** Whose library this is: another PC or account has other videos. */
+  val owner get() = "$host|$username|$shares"
+  /** Windows refuses blank passwords over the network, and repeated tries can lock the account. */
+  val needsPassword get() = username.isNotBlank() && password.isEmpty()
   val shareNames get() = shares.split(',').map { it.trim().trim('\\', '/') }.filter { it.isNotEmpty() }
 
   // Keeps the password out of logs and crash reports.

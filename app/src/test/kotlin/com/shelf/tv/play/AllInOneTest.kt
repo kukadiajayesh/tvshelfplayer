@@ -84,6 +84,22 @@ class AllInOneTest {
     assertEquals(4, all.videos.size)
   }
 
+  @Test fun asksForAMissingPassword() {
+    assertEquals(true, PcConfig("pc", "harry").needsPassword)
+    assertEquals(false, PcConfig("pc", "harry", "secret").needsPassword)
+    // Without a username the PC is asked as a guest.
+    assertEquals(false, PcConfig("pc").needsPassword)
+  }
+
+  @Test fun featuresTheNewestFilmsOnce() {
+    fun video(name: String, modified: Long) = Video("H", "Downloads\\$name", VideoTitle.parse(name), 1, modified)
+    val videos = listOf(video("Old.2020.1080p.mkv", 1), video("New.2024.1080p.mkv", 2), video("New.2024.2160p.mkv", 3), video("Lesson 1.mp4", 9))
+    fun featured(videos: List<Video>) =
+      AllInOne(LibraryState(PcConfig("pc"), listOf(Drive("H", Folder("H", "Downloads", "Downloads", emptyList(), videos))))).featured
+    assertEquals(listOf("New (2024) 4K", "Old (2020) 1080p"), featured(videos).map { "${it.title.name} ${it.title.quality}" })
+    assertEquals(listOf("Lesson 1"), featured(videos.takeLast(1)).map { it.title.name })
+  }
+
   @Test fun fallsBackToDriveWhenThePcIsGone() {
     val files = tree(file("Film.2020.1080p.mkv", size = 9))
     val pc = pc("Film.2020.1080p.mkv" to 10L)

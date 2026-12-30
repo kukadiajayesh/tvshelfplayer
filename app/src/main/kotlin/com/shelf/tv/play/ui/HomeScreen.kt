@@ -8,11 +8,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,6 +28,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
@@ -63,8 +66,9 @@ fun HomeScreen(
   val recent = remember(all) { if (all.videos.size > 10) all.videos.sortedByDescending { it.modifiedMillis }.take(15) else emptyList() }
   // Folders first, then the films that are not in one.
   val rows = remember(all) { (all.folders + all.looseVideos).chunked(COLUMNS) }
+  val slider = remember(all.featured) { SliderState(all.featured) }
   val focus = rememberFocusMemory(
-    started.firstOrNull()?.let { "continue|${it.id}" } ?: recent.firstOrNull()?.let { "recent|${it.id}" }
+    "slider".takeIf { all.featured.isNotEmpty() } ?: started.firstOrNull()?.let { "continue|${it.id}" } ?: recent.firstOrNull()?.let { "recent|${it.id}" }
       ?: all.folders.firstOrNull()?.let { "all|${it.id}" } ?: all.looseVideos.firstOrNull()?.let { "all|${it.id}" }
   )
 
@@ -74,6 +78,9 @@ fun HomeScreen(
 
   LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = EdgeV), verticalArrangement = Arrangement.spacedBy(20.dp)) {
     item(key = "header") { Header(state, onRefresh, onConnection, onDrive) }
+    if (all.featured.isNotEmpty()) item(key = "slider") {
+      MovieSlider(slider, { all.progress(it, progress) }, all::source, onVideo, Modifier.padding(horizontal = EdgeH).remembered(focus, "slider"))
+    }
     listOf(Triple("continue", "Continue watching", started), Triple("recent", "Recently added", recent)).forEach { (key, title, videos) ->
       if (videos.isNotEmpty()) item(key = key) {
         Column {
@@ -120,15 +127,29 @@ private fun Header(state: LibraryState, onRefresh: () -> Unit, onConnection: () 
       val (drive, pc) = state.drives.partition { it.downloads.isOnGoogleDrive }
       val sources = "Playing from " + listOfNotNull("your PC".takeIf { pc.isNotEmpty() }, "Google Drive".takeIf { drive.isNotEmpty() }).joinToString(" and ")
       val problem = state.error ?: state.driveProblem ?: state.skipped.takeIf { it.isNotEmpty() }?.let { "Skipped: ${it.joinToString()}" }
-      Text(
-        if (state.isScanning) "Looking for new videos on ${state.config.host}…" else problem ?: sources,
-        style = MaterialTheme.typography.bodyMedium,
-        color = if (problem != null && !state.isScanning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+      when {
+        state.isScanning -> Scanning("Scanning your PC for new videos…", Modifier.padding(top = 4.dp))
+        // Without a connected Drive this is only a quick look whether there is one.
+        state.isDriveLoading && drive.isNotEmpty() -> Scanning("Scanning Google Drive for new videos…", Modifier.padding(top = 4.dp))
+        else -> Text(
+          problem ?: sources,
+          style = MaterialTheme.typography.bodyMedium,
+          color = if (problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
     }
     OutlinedButton(onClick = onDrive) { Text("Google Drive") }
     OutlinedButton(onClick = onRefresh) { Text("Refresh") }
     OutlinedButton(onClick = onConnection) { Text("Connection") }
+  }
+}
+
+@Composable
+private fun Scanning(text: String, modifier: Modifier = Modifier) {
+  Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    // TV Material has no progress indicator of its own.
+    CircularProgressIndicator(Modifier.size(16.dp).clearAndSetSemantics {}, color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
   }
 }
 
@@ -137,7 +158,8 @@ private fun Header(state: LibraryState, onRefresh: () -> Unit, onConnection: () 
 private fun HomeMessage(state: LibraryState, onRefresh: () -> Unit, onConnection: () -> Unit, onDrive: () -> Unit) {
   Column(Modifier.fillMaxSize().padding(horizontal = EdgeH, vertical = EdgeV), verticalArrangement = Arrangement.Center) {
     if (state.error == null) {
-      Text("Looking for videos on ${state.config.host}…", Modifier.padding(bottom = 24.dp), style = MaterialTheme.typography.headlineMedium)
+      Text("Finding your videos", style = MaterialTheme.typography.headlineMedium)
+      Scanning("Scanning ${state.config.host}. The first time can take a moment.", Modifier.padding(top = 10.dp, bottom = 24.dp))
       // Google Drive works without the PC, so do not make the viewer wait for it.
       val driveButton = remember { FocusRequester() }
       LaunchedEffect(Unit) { driveButton.requestFocus() }

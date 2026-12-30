@@ -10,11 +10,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,7 +81,15 @@ private fun Screens() {
   BackHandler(enabled = stack.isNotEmpty()) { back() }
 
   val screen = if (state.config.isComplete) stack.lastOrNull() ?: HOME else CONNECTION
-  saved.SaveableStateProvider(screen) {
+  // Android hands the focus of a screen that disappears to the next one before its cards can notice,
+  // and the focused card would not look focused. A frame in between leaves nothing to hand over.
+  val isReady by key(screen) {
+    produceState(false) {
+      withFrameNanos {}
+      value = true
+    }
+  }
+  if (isReady) saved.SaveableStateProvider(screen) {
     when (screen) {
       HOME -> HomeScreen(
         state = state,

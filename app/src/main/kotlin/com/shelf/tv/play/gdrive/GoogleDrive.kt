@@ -15,6 +15,7 @@ import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import android.os.SystemClock
 import com.shelf.tv.play.data.Drive
+import com.shelf.tv.play.data.SavedLibrary
 import com.shelf.tv.play.data.Video
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -51,9 +53,9 @@ data class DriveState(val drive: Drive? = null, val status: DriveStatus = DriveS
  * Reads the viewer's Google Drive with a Google account that is already on the TV.
  * Google Play services keeps the sign-in; the app itself stores no token.
  */
-class GoogleDrive(context: Context, private val scope: CoroutineScope) {
+class GoogleDrive(context: Context, private val saved: SavedLibrary, private val scope: CoroutineScope) {
   private val client = Identity.getAuthorizationClient(context)
-  private val mutableState = MutableStateFlow(DriveState())
+  private val mutableState = MutableStateFlow(DriveState(saved.load(OWNER).firstOrNull()))
   val state: StateFlow<DriveState> = mutableState
   private val prefs = context.getSharedPreferences("google-drive", Context.MODE_PRIVATE)
   private var scan: Job? = null
@@ -74,8 +76,11 @@ class GoogleDrive(context: Context, private val scope: CoroutineScope) {
         mutableState.value = DriveState(drive, DriveStatus.Ready)
         lastScanAt = SystemClock.elapsedRealtime()
         prefs.edit { putBoolean(CONNECTED, true) }
+        withContext(Dispatchers.IO) { saved.save(OWNER, listOf(drive)) }
       } catch (e: SignInNeeded) {
         ensureActive()
+        // The next account may be another one.
+        withContext(Dispatchers.IO) { saved.clear() }
         mutableState.value = DriveState(null, DriveStatus.SignedOut(e.prompt, prefs.getBoolean(CONNECTED, false)))
       } catch (e: IOException) {
         // A newer refresh interrupts this one; that is not a problem to show.
@@ -121,9 +126,9 @@ class GoogleDrive(context: Context, private val scope: CoroutineScope) {
   }
 
   /** Null when Drive has no still for the video. Blocks. */
-  fun thumbnail(video: Video): ByteArray? {
+  fun thumbnail(video: Video, width: Int): ByteArray? {
     // Drive ends these links with the size it suggests, such as "=s220".
-    val url = video.thumbnailUrl?.replace(Regex("=s\\d+$"), "=s480") ?: return null
+    val url = video.thumbnailUrl?.replace(Regex("=s\\d+$"), "=s$width") ?: return null
     val uri = Uri.parse(url)
     // The token must never go to anyone but Google.
     if (uri.scheme != "https" || uri.host?.endsWith(".googleusercontent.com") != true) return null
@@ -205,6 +210,7 @@ class GoogleDrive(context: Context, private val scope: CoroutineScope) {
   private class HttpError(val status: Int, val body: String) : IOException("HTTP $status")
 
   companion object {
+    private const val OWNER = "google-drive"
     private const val CONNECTED = "connected"
     private const val STALE_MS = 5 * 60_000L
     private const val CANCELLED = "Sign-in was cancelled, or Google does not recognise this app yet."

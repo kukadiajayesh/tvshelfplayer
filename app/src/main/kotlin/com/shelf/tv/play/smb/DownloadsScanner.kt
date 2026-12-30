@@ -26,7 +26,7 @@ class DownloadsScanner(private val files: RemoteFiles) {
     val entries = files.list(share, path)
     fun child(entry: RemoteEntry) = if (path.isEmpty()) entry.name else "$path\\${entry.name}"
 
-    val videoFiles = entries.filter { !it.isDirectory && it.name.extension() in VIDEO_EXTENSIONS && !isSample(it.name) }
+    val videoFiles = entries.filter { !it.isDirectory && it.name.extension() in VIDEO_EXTENSIONS && !isSample(it.name) && !isCode(it.name, it.sizeBytes) }
     val subtitleFiles = entries.filter { !it.isDirectory && it.name.extension() in SUBTITLE_EXTENSIONS }
     val videos = videoFiles.map { file ->
       Video(
@@ -42,7 +42,7 @@ class DownloadsScanner(private val files: RemoteFiles) {
     }
 
     val scanned = if (depth >= MAX_DEPTH) emptyList() else entries
-      .filter { it.isDirectory && !it.isHiddenFolder() && !it.name.equals("sample", ignoreCase = true) }
+      .filter { it.isDirectory && !it.isHiddenFolder() && !isSkipped(it.name) }
       .mapNotNull { dir ->
         try {
           scanFolder(share, child(dir), dir.name, depth + 1)
@@ -78,7 +78,13 @@ class DownloadsScanner(private val files: RemoteFiles) {
     private val sample = Regex("""(?:^|[.\-_ ])sample$""", RegexOption.IGNORE_CASE)
 
     fun isDownloads(name: String) = name.lowercase() in DOWNLOADS_NAMES
+    /** Folders of previews, and of code libraries: those hold thousands of folders and no films. */
+    fun isSkipped(folderName: String) = folderName.lowercase() in setOf("sample", "node_modules")
+
     fun isSample(name: String) = sample.containsMatchIn(name.substringBeforeLast('.'))
+
+    /** TypeScript code has the same extensions as MPEG recordings, but real recordings are far bigger. */
+    fun isCode(name: String, sizeBytes: Long) = name.extension() in setOf("ts", "mts") && sizeBytes < 1_000_000
 
     /** Alone in its folder, a video owns every subtitle there, whatever the names are. */
     fun ownsSubtitle(videoName: String, subtitleName: String, isOnlyVideo: Boolean): Boolean {

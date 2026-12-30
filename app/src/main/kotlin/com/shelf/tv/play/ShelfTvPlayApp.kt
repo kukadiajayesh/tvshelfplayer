@@ -6,6 +6,7 @@ import com.shelf.tv.play.data.ConfigStore
 import com.shelf.tv.play.data.LibraryRepository
 import com.shelf.tv.play.data.LibraryState
 import com.shelf.tv.play.data.ProgressStore
+import com.shelf.tv.play.data.SavedLibrary
 import com.shelf.tv.play.data.ThumbnailLoader
 import com.shelf.tv.play.gdrive.DriveState
 import com.shelf.tv.play.gdrive.DriveStatus
@@ -20,9 +21,9 @@ import kotlinx.coroutines.flow.stateIn
 
 class ShelfTvPlayApp : Application() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-  val library by lazy { LibraryRepository(ConfigStore(this), scope) }
+  val library by lazy { LibraryRepository(ConfigStore(this), SavedLibrary(filesDir.resolve("pc-library")), scope) }
   val progress by lazy { ProgressStore(this) }
-  val drive by lazy { GoogleDrive(this, scope) }
+  val drive by lazy { GoogleDrive(this, SavedLibrary(filesDir.resolve("drive-library")), scope) }
   /** The PC's drives with Google Drive as one more. */
   val everything: StateFlow<LibraryState> by lazy {
     fun merge(pc: LibraryState, drive: DriveState) = pc.copy(

@@ -94,7 +94,13 @@ class SmbPool(private val config: PcConfig) : RemoteFiles, Closeable {
     // Accepts `address` or `address:port`.
     val host = config.host.trim()
     val connection = client.connect(host.substringBefore(':'), host.substringAfter(':', "").toIntOrNull() ?: SMBClient.DEFAULT_PORT)
-    return connection.authenticate(credentials()).also { session = it }
+    return try {
+      connection.authenticate(credentials()).also { session = it }
+    } catch (e: Exception) {
+      // The client would hand out this connection again, and after a refused sign-in it no longer works.
+      runCatching { connection.close(true) }
+      throw e
+    }
   }
 
   @Synchronized

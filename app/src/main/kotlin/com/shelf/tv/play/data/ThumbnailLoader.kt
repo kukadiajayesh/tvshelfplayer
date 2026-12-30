@@ -37,15 +37,36 @@ class ThumbnailLoader(private val folder: File, private val drive: GoogleDrive, 
     BitmapFactory.decodeFile(file.path)?.let { return@withContext it.also { memory.put(key, it) } }
     gate.withPermit {
       if (synchronized(unreadable) { key in unreadable }) return@withPermit null
-      (if (video.share == DriveTree.SHARE) download(video) else extract(video, key))?.also {
+      frame(video, key, WIDTH)?.shrink(WIDTH)?.also {
         memory.put(key, it)
         save(it, file)
       }
     }
   }
 
-  private fun download(video: Video): Bitmap? = try {
-    drive.thumbnail(video)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+  /** The same still, big enough for the slider. The caller keeps it; it would crowd the small ones out of memory. */
+  suspend fun loadLarge(video: Video): Bitmap? = withContext(Dispatchers.IO) {
+    val key = key(video)
+    val file = folder.resolve("$key-large.jpg")
+    BitmapFactory.decodeFile(file.path)?.let { return@withContext it }
+    gate.withPermit {
+      if (synchronized(unreadable) { key in unreadable }) return@withPermit null
+      val frame = frame(video, key, LARGE_WIDTH) ?: return@withPermit null
+      // Taking a still is slow, so make the card's one from it too.
+      val small = folder.resolve("$key.jpg")
+      if (!small.exists()) save(frame.shrink(WIDTH), small)
+      frame.shrink(LARGE_WIDTH).also { save(it, file) }
+    }
+  }
+
+  private fun frame(video: Video, key: String, width: Int) =
+    if (video.share == DriveTree.SHARE) download(video, width) else extract(video, key)
+
+  private fun Bitmap.shrink(maxWidth: Int) =
+    if (width <= maxWidth) this else scale(maxWidth, (maxWidth * height / width).coerceAtLeast(1))
+
+  private fun download(video: Video, width: Int): Bitmap? = try {
+    drive.thumbnail(video, width)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
   } catch (_: IOException) {
     null
   }
@@ -62,7 +83,7 @@ class ThumbnailLoader(private val folder: File, private val drive: GoogleDrive, 
       val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
       // A tenth of the way in is past logos and black frames, and rarely gives anything away.
       val frame = retriever.getFrameAtTime(durationMs * 1000 / 10, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-      if (frame != null) return frame.scale(WIDTH, (WIDTH * frame.height / frame.width).coerceAtLeast(1))
+      if (frame != null) return frame
     } catch (_: RuntimeException) {
       // Thrown for any file it cannot parse.
     } finally {
@@ -87,6 +108,7 @@ class ThumbnailLoader(private val folder: File, private val drive: GoogleDrive, 
 
   private companion object {
     const val WIDTH = 480
+    const val LARGE_WIDTH = 1280
   }
 }
 

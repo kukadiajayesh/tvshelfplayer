@@ -29,6 +29,12 @@ class AllInOne(state: LibraryState) {
       .sortedWith(compareBy(NaturalOrder) { it.title.name })
   }
 
+  /** The newest films for the slider, each title once. Lessons and clips rarely have a year in their name. */
+  val featured: List<Video> by lazy {
+    looseVideos.filter { it.title.isSpecific }.ifEmpty { looseVideos }
+      .sortedByDescending { it.modifiedMillis }.distinctBy { it.title.name.lowercase() }.take(12)
+  }
+
   fun copyOf(video: Video): Video? = copies[video.id]
 
   /** The copy to play: the PC's, unless the PC could not be reached. */

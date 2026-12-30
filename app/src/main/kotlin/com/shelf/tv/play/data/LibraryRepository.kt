@@ -50,8 +50,9 @@ data class LibraryState(
   }
 }
 
-class LibraryRepository(private val store: ConfigStore, private val scope: CoroutineScope) {
-  private val mutableState = MutableStateFlow(LibraryState(store.load()))
+class LibraryRepository(private val store: ConfigStore, private val saved: SavedLibrary, private val scope: CoroutineScope) {
+  // Starts with what the last scan found; the first refresh brings it up to date.
+  private val mutableState = MutableStateFlow(store.load().let { LibraryState(it, saved.load(it.owner)) })
   val state: StateFlow<LibraryState> = mutableState
 
   @Volatile var smb = SmbPool(mutableState.value.config)
@@ -69,12 +70,17 @@ class LibraryRepository(private val store: ConfigStore, private val scope: Corou
     val config = mutableState.value.config
     if (!config.isComplete) return
     scan?.cancel()
+    if (config.needsPassword) {
+      mutableState.update { it.copy(isScanning = false, error = "Choose Connection and enter the password for ${config.username}.", isPcReachable = false) }
+      return
+    }
     scan = scope.launch {
       mutableState.update { it.copy(isScanning = true, error = null) }
       try {
         val (drives, skipped) = scan(smb)
         mutableState.update { it.copy(drives = drives, skipped = skipped, isScanning = false, isPcReachable = true) }
         lastScanAt = SystemClock.elapsedRealtime()
+        withContext(Dispatchers.IO) { saved.save(config.owner, drives) }
       } catch (e: CancellationException) {
         throw e
       } catch (e: Exception) {
@@ -92,7 +98,10 @@ class LibraryRepository(private val store: ConfigStore, private val scope: Corou
     try {
       val (drives, skipped) = scan(pool)
       scan?.cancel()
-      withContext(Dispatchers.IO) { store.save(config) }
+      withContext(Dispatchers.IO) {
+        store.save(config)
+        saved.save(config.owner, drives)
+      }
       val old = smb
       smb = pool
       lastScanAt = SystemClock.elapsedRealtime()

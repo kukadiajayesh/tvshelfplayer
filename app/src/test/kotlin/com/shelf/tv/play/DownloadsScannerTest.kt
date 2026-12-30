@@ -13,7 +13,7 @@ import org.junit.Test
 
 class DownloadsScannerTest {
   /** Builds a share from full paths and records which folders were read. */
-  private class FakeFiles(private vararg val paths: String, private val hidden: Set<String> = emptySet()) : RemoteFiles {
+  private class FakeFiles(private vararg val paths: String, private val hidden: Set<String> = emptySet(), private val sizes: Map<String, Long> = emptyMap()) : RemoteFiles {
     val listed = mutableListOf<String>()
     override fun shareNames() = listOf("D")
     override fun list(share: String, path: String): List<RemoteEntry> {
@@ -21,7 +21,7 @@ class DownloadsScannerTest {
       val prefix = if (path.isEmpty()) "" else "$path\\"
       return paths.filter { it.startsWith(prefix) }.map { it.removePrefix(prefix) }
         .groupBy { it.substringBefore('\\') }
-        .map { (name, rest) -> RemoteEntry(name, rest.any { '\\' in it }, 1, 1, isHidden = prefix + name in hidden) }
+        .map { (name, rest) -> RemoteEntry(name, rest.any { '\\' in it }, sizes[prefix + name] ?: 1, 1, isHidden = prefix + name in hidden) }
     }
   }
 
@@ -77,6 +77,22 @@ class DownloadsScannerTest {
     val root = DownloadsScanner(files).scan("D")!!.downloads
     assertEquals(setOf("Downloads\\a.mkv", "Downloads\\Show\\1.mkv"), root.allVideos().map { it.path }.toSet())
     assertEquals(listOf("", "Downloads", "Downloads\\Show"), files.listed)
+  }
+
+  @Test fun leavesOutTypeScriptCode() {
+    val files = FakeFiles(
+      "Downloads\\project\\index.ts", "Downloads\\project\\types.d.mts", "Downloads\\Recording.ts", "Downloads\\clip.mp4",
+      sizes = mapOf("Downloads\\project\\index.ts" to 999_999, "Downloads\\Recording.ts" to 1_000_000),
+    )
+    val root = DownloadsScanner(files).scan("D")!!.downloads
+    assertEquals(listOf("clip", "Recording"), root.videos.map { it.title.name })
+    assertEquals(0, root.folders.size)
+  }
+
+  @Test fun neverReadsCodeLibraries() {
+    val files = FakeFiles("Downloads\\project\\node_modules\\lib\\demo.mp4", "Downloads\\project\\intro.mp4")
+    assertEquals(listOf("intro"), DownloadsScanner(files).scan("D")!!.downloads.allVideos().map { it.title.name }.toList())
+    assertEquals(listOf("", "Downloads", "Downloads\\project"), files.listed)
   }
 
   @Test fun ignoresHiddenDownloadsFolder() {
