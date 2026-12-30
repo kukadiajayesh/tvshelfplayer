@@ -40,6 +40,7 @@ import androidx.tv.material3.Text
 import com.shelf.tv.play.app
 import com.shelf.tv.play.data.Folder
 import com.shelf.tv.play.data.Progress
+import com.shelf.tv.play.data.Series
 import com.shelf.tv.play.data.Video
 
 @Composable
@@ -74,9 +75,19 @@ fun VideoCard(video: Video, progress: Progress?, onClick: () -> Unit, modifier: 
 
 @Composable
 fun FolderCard(folder: Folder, onClick: () -> Unit, modifier: Modifier = Modifier, source: String? = null) {
-  MediaCard(folder.name, listOfNotNull(source, "Folder", videoCount(folder.videoCount)).joinToString(" · "), onClick, modifier) {
-    // The first video's still, with the sheet of a second card behind it.
-    val still = rememberStill(remember(folder) { folder.allVideos().first() })
+  StackCard(folder.name, listOfNotNull(source, "Folder", videoCount(folder.videoCount)).joinToString(" · "), remember(folder) { folder.allVideos().first() }, onClick, modifier)
+}
+
+@Composable
+fun SeriesCard(series: Series, onClick: () -> Unit, modifier: Modifier = Modifier) {
+  StackCard(series.name, series.summary, series.episodes.first().video, onClick, modifier)
+}
+
+/** Stands for several videos: the still of one, with the sheet of a second card behind it. */
+@Composable
+private fun StackCard(title: String, details: String, cover: Video, onClick: () -> Unit, modifier: Modifier) {
+  MediaCard(title, details, onClick, modifier) {
+    val still = rememberStill(cover)
     val sheet = RoundedCornerShape(6.dp)
     Box(Modifier.fillMaxSize().padding(start = 28.dp, end = 28.dp, top = 10.dp).background(Color(0xFF4A565E), sheet))
     Box(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 18.dp).background(Color(0xFF35414A), sheet)) {

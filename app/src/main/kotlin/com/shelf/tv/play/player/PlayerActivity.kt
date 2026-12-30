@@ -66,7 +66,7 @@ class PlayerActivity : ComponentActivity() {
     val video = library.videos.firstOrNull { it.id == currentId }
     // The list is gone if Android restarted the app in the background; Home will load it again.
     if (video == null) return finish()
-    queue = library.queueFor(video)
+    queue = AllInOne(library).queueFor(video)
 
     buildViews()
     WindowCompat.setDecorFitsSystemWindows(window, false)

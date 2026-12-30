@@ -38,10 +38,11 @@ import com.shelf.tv.play.data.AllInOne
 import com.shelf.tv.play.data.Folder
 import com.shelf.tv.play.data.LibraryState
 import com.shelf.tv.play.data.Progress
+import com.shelf.tv.play.data.Series
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.data.isOnGoogleDrive
 
-private const val COLUMNS = 4
+internal const val COLUMNS = 4
 
 @Composable
 fun HomeScreen(
@@ -49,6 +50,7 @@ fun HomeScreen(
   all: AllInOne,
   progress: Map<String, Progress>,
   onFolder: (Folder) -> Unit,
+  onSeries: (Series) -> Unit,
   onVideo: (Video) -> Unit,
   onRefresh: () -> Unit,
   onConnection: () -> Unit,
@@ -95,7 +97,22 @@ fun HomeScreen(
         }
       }
     }
-    item(key = "all") { ShelfTitle("All movies", if (all.videos.isEmpty()) "No videos yet" else videoCount(all.videos.size)) }
+    if (all.series.isNotEmpty()) item(key = "series") {
+      Column {
+        ShelfTitle("Series", if (all.series.size == 1) "1 show" else "${all.series.size} shows")
+        LazyRow(
+          Modifier.focusRestorer(),
+          contentPadding = PaddingValues(horizontal = EdgeH, vertical = 12.dp),
+          horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+          items(all.series, key = { it.id }) { SeriesCard(it, { onSeries(it) }, Modifier.width(196.dp).remembered(focus, it.id)) }
+        }
+      }
+    }
+    item(key = "all") {
+      val count = all.folders.sumOf { it.videoCount } + all.looseVideos.size
+      ShelfTitle("All movies", if (count == 0) "No videos here" else videoCount(count))
+    }
     items(rows, key = { row -> row.first().let { if (it is Folder) it.id else (it as Video).id } }) { row ->
       Row(Modifier.padding(horizontal = EdgeH), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         row.forEach {

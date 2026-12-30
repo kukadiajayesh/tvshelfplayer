@@ -6,12 +6,13 @@ val Video.isOnGoogleDrive get() = share == DriveTree.SHARE
 val Folder.isOnGoogleDrive get() = share == DriveTree.SHARE
 
 /** The PC and Google Drive as one collection. A video found in both is shown once. */
-class AllInOne(state: LibraryState) {
+class AllInOne(private val state: LibraryState) {
   private val isPcReachable = state.isPcReachable
   private val copies: Map<String, Video>
   /** Every video once; the PC's copy stands for both. */
   val videos: List<Video>
-  /** What is at the top of every source, folders first. */
+  val series: List<Series>
+  /** What is at the top of every source, folders first, without what [series] has. */
   val folders: List<Folder>
   val looseVideos: List<Video>
 
@@ -21,11 +22,13 @@ class AllInOne(state: LibraryState) {
     copies = (pairs.map { (p, d) -> p.id to d } + pairs.map { (p, d) -> d.id to p }).toMap()
     val repeated = pairs.map { it.second.id }.toSet()
     videos = state.videos.filter { it.id !in repeated }
+    series = Series.find(state.drives.map { it.downloads }, repeated)
+    val inSeries = repeated + series.flatMap { it.videos }.map { it.id }
     folders = state.drives.flatMap { it.downloads.folders }
-      .filterNot { folder -> folder.isOnGoogleDrive && folder.allVideos().all { it.id in repeated } }
+      .filterNot { folder -> folder.allVideos().all { it.id in inSeries } }
       .sortedWith(compareBy(NaturalOrder) { it.name })
     looseVideos = state.drives.flatMap { it.downloads.videos }
-      .filter { it.id !in repeated }
+      .filter { it.id !in inSeries }
       .sortedWith(compareBy(NaturalOrder) { it.title.name })
   }
 
@@ -33,6 +36,14 @@ class AllInOne(state: LibraryState) {
   val featured: List<Video> by lazy {
     looseVideos.filter { it.title.isSpecific }.ifEmpty { looseVideos }
       .sortedByDescending { it.modifiedMillis }.distinctBy { it.title.name.lowercase() }.take(12)
+  }
+
+  /** What plays on after [video]: the whole show for an episode, otherwise the rest of its folder. */
+  fun queueFor(video: Video): List<Video> {
+    val shown = listOfNotNull(video.id, copyOf(video)?.id)
+    val show = series.firstOrNull { s -> s.episodes.any { it.video.id in shown } } ?: return state.queueFor(video)
+    val current = show.episodes.first { it.video.id in shown }.video
+    return show.queueFor(current).map { if (it.id == current.id) video else playable(it) }
   }
 
   fun copyOf(video: Video): Video? = copies[video.id]

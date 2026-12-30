@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import com.shelf.tv.play.data.AllInOne
+import com.shelf.tv.play.data.Series
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.gdrive.DriveTree
 import com.shelf.tv.play.player.PlayerActivity
@@ -31,6 +32,7 @@ import com.shelf.tv.play.ui.ConnectionScreen
 import com.shelf.tv.play.ui.DriveScreen
 import com.shelf.tv.play.ui.FolderScreen
 import com.shelf.tv.play.ui.HomeScreen
+import com.shelf.tv.play.ui.SeriesScreen
 import com.shelf.tv.play.ui.ShelfTvPlayTheme
 
 class MainActivity : ComponentActivity() {
@@ -96,6 +98,7 @@ private fun Screens() {
         all = all,
         progress = progress,
         onFolder = { open(it.id) },
+        onSeries = { open(it.id) },
         onVideo = ::play,
         onRefresh = {
           library.refresh()
@@ -106,7 +109,12 @@ private fun Screens() {
       )
       CONNECTION -> ConnectionScreen(state.config, library::connect, onDone = { stack = emptyList() })
       DRIVE -> DriveScreen(context.app.drive, onDone = ::back)
-      else -> {
+      else -> if (screen.startsWith(Series.ID_PREFIX)) {
+        val series = remember(all, screen) { all.series.firstOrNull { it.id == screen } }
+        if (series != null) SeriesScreen(series, all, progress, onVideo = ::play)
+        // Nothing left of it since it was opened.
+        else if (!state.isScanning && !state.isDriveLoading) LaunchedEffect(Unit) { back() }
+      } else {
         val folder = remember(state.drives, screen) { state.folder(screen) }
         if (folder != null) {
           FolderScreen(folder, all, progress, onFolder = { open(it.id) }, onVideo = ::play)

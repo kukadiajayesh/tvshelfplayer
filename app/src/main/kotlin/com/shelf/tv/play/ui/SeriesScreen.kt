@@ -1,0 +1,77 @@
+package com.shelf.tv.play.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import com.shelf.tv.play.data.AllInOne
+import com.shelf.tv.play.data.Progress
+import com.shelf.tv.play.data.Series
+import com.shelf.tv.play.data.Video
+
+private class Section(val title: String, val videos: List<Video>)
+
+/** Every season of a show on one page, starting at the episode to watch next. */
+@Composable
+fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>, onVideo: (Video) -> Unit) {
+  val sections = remember(series) {
+    series.seasons.map { (number, episodes) -> Section(if (number == 0) "Specials" else "Season $number", episodes.map { it.video }) } +
+      listOfNotNull(Section("Extras", series.extras).takeIf { it.videos.isNotEmpty() })
+  }
+  val first = remember { series.next { all.progress(it, progress) } }
+  val focus = rememberFocusMemory(first.id)
+  // The grid only makes what is on screen, so the episode has to be there before it can take the focus.
+  val position = remember {
+    var index = 1
+    for (section in sections) {
+      val at = section.videos.indexOfFirst { it.id == first.id }
+      if (at >= 0) return@remember if (section === sections.first() && at < COLUMNS) 0 else index + 1 + at
+      index += 1 + section.videos.size
+    }
+    0
+  }
+  LazyVerticalGrid(
+    GridCells.Fixed(COLUMNS),
+    Modifier.fillMaxSize(),
+    state = rememberLazyGridState(position),
+    contentPadding = PaddingValues(horizontal = EdgeH, vertical = EdgeV),
+    horizontalArrangement = Arrangement.spacedBy(20.dp),
+    verticalArrangement = Arrangement.spacedBy(24.dp),
+  ) {
+    item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
+      Column {
+        Text(series.name, style = MaterialTheme.typography.headlineMedium)
+        Text(series.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
+    sections.forEach { section ->
+      item(key = section.title, span = { GridItemSpan(maxLineSpan) }) {
+        Text(section.title, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.titleLarge)
+      }
+      items(section.videos, key = { it.id }) {
+        VideoCard(it, all.progress(it, progress), { onVideo(it) }, Modifier.remembered(focus, it.id), all.source(it))
+      }
+    }
+  }
+}
+
+val Series.summary: String
+  get() {
+    val count = seasons.keys.count { it > 0 }
+    return listOfNotNull(
+      if (count == 1) "Season ${seasons.keys.first { it > 0 }}" else "$count seasons".takeIf { count > 0 },
+      if (episodeCount == 1) "1 episode" else "$episodeCount episodes",
+    ).joinToString(" · ")
+  }

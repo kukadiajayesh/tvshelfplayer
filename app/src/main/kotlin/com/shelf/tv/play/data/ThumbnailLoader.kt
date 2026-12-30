@@ -60,7 +60,7 @@ class ThumbnailLoader(private val folder: File, private val drive: GoogleDrive, 
   }
 
   private fun frame(video: Video, key: String, width: Int) =
-    if (video.share == DriveTree.SHARE) download(video, width) else extract(video, key)
+    if (video.share == DriveTree.SHARE) download(video, width) else extract(video, key, width)
 
   private fun Bitmap.shrink(maxWidth: Int) =
     if (width <= maxWidth) this else scale(maxWidth, (maxWidth * height / width).coerceAtLeast(1))
@@ -71,18 +71,28 @@ class ThumbnailLoader(private val folder: File, private val drive: GoogleDrive, 
     null
   }
 
-  private fun extract(video: Video, key: String): Bitmap? {
-    val source = try {
-      SmbMediaSource(smb().open(video.share, video.path), video.sizeBytes)
-    } catch (_: IOException) {
-      return null
+  private fun open(video: Video): SmbMediaSource? = try {
+    SmbMediaSource(smb().open(video.share, video.path), video.sizeBytes)
+  } catch (_: IOException) {
+    null
+  }
+
+  private fun extract(video: Video, key: String, width: Int): Bitmap? {
+    val h264 = open(video) ?: return null
+    try {
+      SoftwareFrame.grab(h264, POSITION, width)?.let { return it }
+    } catch (_: Exception) {
+      // Damaged, or beyond this decoder. The TV's own may still manage.
+    } finally {
+      h264.close()
     }
+    if (h264.failed) return null
+    val source = open(video) ?: return null
     val retriever = MediaMetadataRetriever()
     try {
       retriever.setDataSource(source)
       val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
-      // A tenth of the way in is past logos and black frames, and rarely gives anything away.
-      val frame = retriever.getFrameAtTime(durationMs * 1000 / 10, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+      val frame = retriever.getFrameAtTime((durationMs * 1000 * POSITION).toLong(), MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
       if (frame != null) return frame
     } catch (_: RuntimeException) {
       // Thrown for any file it cannot parse.
@@ -108,6 +118,8 @@ class ThumbnailLoader(private val folder: File, private val drive: GoogleDrive, 
 
   private companion object {
     const val WIDTH = 480
+    /** A tenth of the way in is past logos and black frames, and rarely gives anything away. */
+    const val POSITION = 0.1
     const val LARGE_WIDTH = 1280
   }
 }

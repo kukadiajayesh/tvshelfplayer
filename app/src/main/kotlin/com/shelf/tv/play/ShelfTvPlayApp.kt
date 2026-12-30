@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 class ShelfTvPlayApp : Application() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -38,7 +39,13 @@ class ShelfTvPlayApp : Application() {
     combine(library.state, drive.state, ::merge)
       .stateIn(scope, SharingStarted.Eagerly, merge(library.state.value, drive.state.value))
   }
-  val thumbnails by lazy { ThumbnailLoader(cacheDir.resolve("thumbnails"), drive) { library.smb } }
+  val thumbnails by lazy { ThumbnailLoader(cacheDir.resolve("stills"), drive) { library.smb } }
+
+  override fun onCreate() {
+    super.onCreate()
+    // Stills from before SoftwareFrame, some of them with green stripes.
+    scope.launch(Dispatchers.IO) { cacheDir.resolve("thumbnails").deleteRecursively() }
+  }
 }
 
 val Context.app get() = applicationContext as ShelfTvPlayApp

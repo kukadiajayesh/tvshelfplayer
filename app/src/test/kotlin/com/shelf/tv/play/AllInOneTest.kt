@@ -70,7 +70,8 @@ class AllInOneTest {
       pc("S01E01.mkv" to 10L, "S01E02.mkv" to 11L),
       tree(folder("The Wire"), file("S01E01.mkv", "id-The Wire", 12), file("S01E02.mkv", "id-The Wire", 13)),
     )
-    assertEquals(listOf("The Wire"), all.folders.map { it.name })
+    assertEquals(listOf("The Wire"), all.series.map { it.name })
+    assertEquals(2, all.looseVideos.size)
     assertEquals(4, all.videos.size)
   }
 
