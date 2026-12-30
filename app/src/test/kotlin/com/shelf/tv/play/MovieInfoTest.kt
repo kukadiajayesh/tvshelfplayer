@@ -9,10 +9,13 @@ import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.data.VideoTitle
 import com.shelf.tv.play.movies.CleanTitle
 import com.shelf.tv.play.movies.Gemini
+import com.shelf.tv.play.movies.MovieInfo
 import com.shelf.tv.play.movies.Subject
 import com.shelf.tv.play.movies.Subjects
 import com.shelf.tv.play.movies.TitleStore
 import com.shelf.tv.play.movies.Tmdb
+import com.shelf.tv.play.movies.onlyFilm
+import com.shelf.tv.play.ui.KeepInLowerHalf
 import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,6 +23,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MovieInfoTest {
@@ -69,6 +73,25 @@ class MovieInfoTest {
     val other = listOf(Subject("d", "Other.mkv", "Other", null, false))
     assertThrows(IOException::class.java) { TitleStore(file::get, file::putAll).answers(other) { throw IOException("offline") } }
     assertEquals(setOf("d"), titles(other).keys)
+  }
+
+  @Test fun recognisesAFolderWithOneFilm() {
+    fun info(title: String) = MovieInfo(title, 2015, "", null, null, null)
+    val movies = mapOf("film|phantom (2015)" to info("Phantom"), "film|other (2016)" to info("Other"))
+    fun film(vararg names: String) = Folder("H", "Downloads\\x", "x", emptyList(), names.map { video(it, 1) }).onlyFilm(movies)?.title
+    assertEquals("Phantom", film("Phantom.2015.1080p.mkv", "Phantom.2015.720p.mkv", "Trailer.mp4"))
+    assertNull(film("Phantom.2015.1080p.mkv", "Other.2016.1080p.mkv"))
+    assertNull(film("Lesson 1.mp4"))
+  }
+
+  @Test fun showsTheTopOfAShowAgain() {
+    val spec = KeepInLowerHalf(below = 64f)
+    // The first row under the header asks for more than there is above it, so the page is at its top.
+    assertTrue(spec.calculateScrollDistance(257f, 110f, 540f) <= 0)
+    // Back up from below, where it is in view already but the header is not.
+    assertEquals(-180f, spec.calculateScrollDistance(90f, 110f, 540f))
+    assertEquals(0f, spec.calculateScrollDistance(300f, 110f, 540f))
+    assertEquals(180f, spec.calculateScrollDistance(450f, 110f, 540f))
   }
 
   @Test fun takesOnlySureMatches() {

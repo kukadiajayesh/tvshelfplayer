@@ -1,6 +1,7 @@
 package com.shelf.tv.play.movies
 
 import com.shelf.tv.play.data.AllInOne
+import com.shelf.tv.play.data.Folder
 import com.shelf.tv.play.data.Series
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.data.isOnGoogleDrive
@@ -28,6 +29,10 @@ data class Subject(val key: String, val name: String, val title: String, val yea
 /** The same for every copy of a film. */
 val Video.infoKey get() = "film|${title.name.lowercase()}"
 val Series.infoKey get() = "show|$key"
+
+/** The film this folder is about: the only one known among its videos. */
+fun Folder.onlyFilm(movies: Map<String, MovieInfo>): MovieInfo? =
+  allVideos().mapNotNull { movies[it.infoKey] }.distinct().take(2).toList().singleOrNull()
 
 object Subjects {
   private val yearAtEnd = Regex("""\s*\(((?:19|20)\d{2})\)$""")

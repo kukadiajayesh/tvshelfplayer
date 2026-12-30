@@ -1,5 +1,8 @@
 package com.shelf.tv.play.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,8 +15,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
@@ -27,6 +32,7 @@ import com.shelf.tv.play.movies.infoKey
 private class Section(val title: String, val videos: List<Video>)
 
 /** Every season of a show on one page, starting at the episode to watch next. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>, onVideo: (Video) -> Unit) {
   val sections = remember(series) {
@@ -45,7 +51,9 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
     }
     0
   }
-  LazyVerticalGrid(
+  val density = LocalDensity.current
+  val scrolling = remember(density) { with(density) { KeepInLowerHalf(below = 64.dp.toPx()) } }
+  CompositionLocalProvider(LocalBringIntoViewSpec provides scrolling) { LazyVerticalGrid(
     GridCells.Fixed(COLUMNS),
     Modifier.fillMaxSize(),
     state = rememberLazyGridState(position),
@@ -75,6 +83,20 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
         VideoCard(it, all.progress(it, progress), { onVideo(it) }, Modifier.remembered(focus, it.id), all.source(it))
       }
     }
+  } }
+}
+
+/**
+ * TVs normally pull the focused card up to a third of the screen, which would push the show's name out of it.
+ * This leaves a card in the lower half where it is, and puts any other in the middle. From the first row that is
+ * far enough down for everything above it, so the page starts, and ends up again, at its very top.
+ * [below] keeps the text under the card in view.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+internal class KeepInLowerHalf(private val below: Float) : BringIntoViewSpec {
+  override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+    val middle = containerSize / 2
+    return if (offset >= middle && offset + size + below <= containerSize) 0f else offset - middle
   }
 }
 

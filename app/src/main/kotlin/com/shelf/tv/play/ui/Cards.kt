@@ -46,6 +46,7 @@ import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.movies.ArtSize
 import com.shelf.tv.play.movies.MovieInfo
 import com.shelf.tv.play.movies.infoKey
+import com.shelf.tv.play.movies.onlyFilm
 
 @Composable
 fun VideoCard(video: Video, progress: Progress?, onClick: () -> Unit, modifier: Modifier = Modifier, source: String? = null) {
@@ -81,7 +82,18 @@ fun VideoCard(video: Video, progress: Progress?, onClick: () -> Unit, modifier: 
 
 @Composable
 fun FolderCard(folder: Folder, onClick: () -> Unit, modifier: Modifier = Modifier, source: String? = null) {
-  StackCard(folder.name, listOfNotNull(source, "Folder", videoCount(folder.videoCount)).joinToString(" · "), remember(folder) { folder.allVideos().first() }, onClick, modifier)
+  val movies = LocalMovies.current
+  val cover = remember(folder) { folder.allVideos().first() }
+  // A folder with one film in it, in several copies or with extras, looks like that film.
+  val film = remember(folder, movies) { folder.onlyFilm(movies) }
+  StackCard(
+    film?.displayTitle ?: folder.name,
+    listOfNotNull(film?.stars, source, "Folder", videoCount(folder.videoCount)).joinToString(" · "),
+    cover,
+    onClick,
+    modifier,
+    if (film != null) film.backdrop else movies[cover.infoKey]?.backdrop,
+  )
 }
 
 @Composable
