@@ -114,7 +114,7 @@ private fun Hint(title: String, text: String) {
 }
 
 @Composable
-private fun Field(
+internal fun Field(
   label: String,
   value: String,
   onChange: (String) -> Unit,

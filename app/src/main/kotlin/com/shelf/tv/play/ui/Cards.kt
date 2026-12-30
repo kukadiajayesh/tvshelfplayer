@@ -39,17 +39,19 @@ import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.shelf.tv.play.app
+import com.shelf.tv.play.data.AllInOne
 import com.shelf.tv.play.data.Folder
 import com.shelf.tv.play.data.Progress
 import com.shelf.tv.play.data.Series
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.movies.ArtSize
+import com.shelf.tv.play.movies.Films
 import com.shelf.tv.play.movies.MovieInfo
 import com.shelf.tv.play.movies.infoKey
 import com.shelf.tv.play.movies.onlyFilm
 
 @Composable
-fun VideoCard(video: Video, progress: Progress?, onClick: () -> Unit, modifier: Modifier = Modifier, source: String? = null) {
+fun VideoCard(video: Video, progress: Progress?, onClick: () -> Unit, modifier: Modifier = Modifier, source: String? = null, details: String = video.details) {
   val status = when {
     progress == null -> null
     progress.isWatched -> "Watched"
@@ -58,7 +60,7 @@ fun VideoCard(video: Video, progress: Progress?, onClick: () -> Unit, modifier: 
   }
   val info = LocalMovies.current[video.infoKey]
   val title = info?.displayTitle ?: video.title.name
-  MediaCard(title, listOfNotNull(info?.stars, source, status, video.details).joinToString(" · "), onClick, modifier) {
+  MediaCard(title, listOfNotNull(info?.stars, source, status, details).joinToString(" · "), onClick, modifier) {
     val still = rememberPicture(video, info?.backdrop)
     if (still != null) {
       Image(still.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -78,6 +80,19 @@ fun VideoCard(video: Video, progress: Progress?, onClick: () -> Unit, modifier: 
       }
     }
   }
+}
+
+/** Stands for all copies of a film. */
+@Composable
+fun FilmCard(video: Video, all: AllInOne, films: Films, progress: Map<String, Progress>, onClick: () -> Unit, modifier: Modifier = Modifier) {
+  val copies = remember(video, films) { films.copiesOf(video) }
+  if (copies.size == 1) return VideoCard(video, all.progress(video, progress), onClick, modifier, all.source(video))
+  val qualities = copies.mapNotNull { it.title.quality }.distinct().joinToString(" + ").ifEmpty { null }
+  VideoCard(
+    video, films.progress(video, progress), onClick, modifier,
+    source = copies.map(all::source).distinct().joinToString(" + "),
+    details = listOfNotNull(qualities, "${copies.size} copies").joinToString(" · "),
+  )
 }
 
 @Composable

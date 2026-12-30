@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -32,16 +34,13 @@ import com.shelf.tv.play.data.Progress
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.movies.ArtSize
 import com.shelf.tv.play.movies.MovieInfo
-import com.shelf.tv.play.movies.infoKey
+import com.shelf.tv.play.movies.Films
 
 /** What a film is about, and for every copy there is of it a button and where the file is. */
 @Composable
-fun FilmScreen(film: Video, info: MovieInfo?, all: AllInOne, progress: Map<String, Progress>, onVideo: (Video) -> Unit) {
-  // The chosen copy first, and one that was started already before all others.
-  val copies = remember(film, all) {
-    all.videos.filter { it.infoKey == film.infoKey }.distinctBy { it.id }
-      .sortedWith(compareBy({ all.progress(it, progress)?.isResumable != true }, { it.id != film.id }, { -it.sizeBytes })).take(3)
-  }
+fun FilmScreen(film: Video, info: MovieInfo?, all: AllInOne, films: Films, progress: Map<String, Progress>, onVideo: (Video) -> Unit) {
+  // The order stays while the page is open, so nothing moves under the viewer's thumb after playing one.
+  val copies = remember(film, films) { films.copiesOf(film, progress) }
   val first = remember { FocusRequester() }
   LaunchedEffect(Unit) { first.requestFocus() }
   Box(Modifier.fillMaxSize()) {
@@ -51,7 +50,8 @@ fun FilmScreen(film: Video, info: MovieInfo?, all: AllInOne, progress: Map<Strin
     Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to ink, 0.45f to ink.copy(alpha = 0.92f), 1f to ink.copy(alpha = 0.35f))))
     Row(Modifier.fillMaxSize().padding(horizontal = EdgeH, vertical = EdgeV), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
       if (info != null) Poster(info, 200)
-      Column(Modifier.weight(1f)) {
+      // Scrolls for a film with more copies than fit.
+      Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
         Text(info?.title ?: film.title.name, style = MaterialTheme.typography.displaySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (info != null) InfoLine(listOfNotNull(info.year?.toString(), info.stars), Modifier.padding(top = 6.dp))
         if (!info?.description.isNullOrEmpty()) {

@@ -1,5 +1,8 @@
 package com.shelf.tv.play.data
 
+/** Whether the name has something like `S01E02` in it. */
+val Video.isEpisode get() = Series.tag.containsMatchIn(title.name)
+
 /** One video of a show, with its place in it. */
 data class Episode(val season: Int, val number: Int, val video: Video)
 
@@ -33,7 +36,7 @@ data class Series(val key: String, val name: String, val episodes: List<Episode>
   companion object {
     /** No folder id starts like this: a share name cannot contain a colon. */
     const val ID_PREFIX = "series:"
-    private val tag = Regex("""(?:^|\s)(?:S(\d{1,2})E(\d{1,3})|(\d{1,2})x(\d{2,3}))(?!\d)""")
+    internal val tag = Regex("""(?:^|\s)(?:S(\d{1,2})E(\d{1,3})|(\d{1,2})x(\d{2,3}))(?!\d)""")
     private val season = Regex("""(?:^|\s)(?:S\d{1,2}|Season \d{1,2})(?!\d).*$""", RegexOption.IGNORE_CASE)
     private val year = Regex("""\s*\(?(?:19|20)\d{2}\)?$""")
 

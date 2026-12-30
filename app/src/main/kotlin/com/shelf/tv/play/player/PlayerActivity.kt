@@ -28,6 +28,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -37,10 +38,13 @@ import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerView
 import com.shelf.tv.play.app
 import com.shelf.tv.play.data.AllInOne
+import com.shelf.tv.play.data.isEpisode
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.data.isOnGoogleDrive
 import com.shelf.tv.play.gdrive.DriveTree
 import com.shelf.tv.play.gdrive.GoogleDrive
+import com.shelf.tv.play.movies.Films
+import com.shelf.tv.play.movies.infoKey
 import com.shelf.tv.play.ui.formatTime
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -51,6 +55,11 @@ class PlayerActivity : ComponentActivity() {
   private lateinit var playerView: PlayerView
   private lateinit var titleView: TextView
   private lateinit var messageView: TextView
+  private lateinit var nextUp: NextUp
+  /** Runs while the panel for the next video is there. */
+  private var countdown: Job? = null
+  private var nextIndex = 0
+  private val tracks by lazy { TrackMemory(getSharedPreferences("tracks", MODE_PRIVATE)) }
   private var player: ExoPlayer? = null
   private var session: MediaSession? = null
   private var queue: List<Video> = emptyList()
@@ -66,7 +75,10 @@ class PlayerActivity : ComponentActivity() {
     val video = library.videos.firstOrNull { it.id == currentId }
     // The list is gone if Android restarted the app in the background; Home will load it again.
     if (video == null) return finish()
-    queue = AllInOne(library).queueFor(video)
+    val all = AllInOne(library)
+    val films = Films(all, app.movies.all.value)
+    // In a folder with several copies of a film, the next one is no news to somebody who has just seen it.
+    queue = films.oneEach(all.queueFor(video).filter { it.id == video.id || films.key(it) != films.key(video) })
 
     buildViews()
     WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -87,6 +99,17 @@ class PlayerActivity : ComponentActivity() {
   override fun onStart() {
     super.onStart()
     if (queue.isNotEmpty()) startPlayer()
+  }
+
+  override fun onPause() {
+    super.onPause()
+    // Whoever leaves now does not want the next one to start, neither behind their back nor when they return.
+    if (countdown?.isActive == true) leave()
+  }
+
+  private fun leave() {
+    cancelCountdown()
+    finish()
   }
 
   override fun onStop() {
@@ -112,6 +135,7 @@ class PlayerActivity : ComponentActivity() {
       .setHandleAudioBecomingNoisy(true)
       .setSeekBackIncrementMs(SEEK_MS)
       .setSeekForwardIncrementMs(SEEK_MS)
+      .setPauseAtEndOfMediaItems(true)
       .build()
     this.player = player
     session = MediaSession.Builder(this, player).build()
@@ -160,13 +184,27 @@ class PlayerActivity : ComponentActivity() {
 
   private inner class Events(private val player: ExoPlayer) : Player.Listener {
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+      cancelCountdown()
       currentId = mediaItem?.mediaId ?: return
       titleView.text = mediaItem.mediaMetadata.title
     }
 
     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
-      if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) old.mediaItem?.let { markWatched(it, old.positionMs) }
+      // Going back into the video, with whatever button or app, is an answer to the countdown too.
+      if (reason == Player.DISCONTINUITY_REASON_SEEK) cancelCountdown()
     }
+
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+      if (playWhenReady) cancelCountdown()
+      if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM || !player.hasNextMediaItem()) return
+      player.currentMediaItem?.let { markWatched(it, player.duration) }
+      countDownToNext(player)
+    }
+
+    /** The video whose tracks were chosen already. After that they are the viewer's. */
+    private var chosenFor: String? = null
+
+    override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) = tracks.changed(parameters)
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
       if (!isPlaying) saveProgress()
@@ -184,6 +222,11 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onTracksChanged(tracks: Tracks) {
+      val id = player.currentMediaItem?.mediaId
+      if (!tracks.isEmpty && chosenFor != id) {
+        chosenFor = id
+        player.trackSelectionParameters = this@PlayerActivity.tracks.apply(tracks, player.trackSelectionParameters)
+      }
       val unsupported = listOf(C.TRACK_TYPE_VIDEO to "picture", C.TRACK_TYPE_AUDIO to "sound")
         .filter { (type, _) -> tracks.containsType(type) && !tracks.isTypeSupported(type, true) }
         .map { it.second }
@@ -215,6 +258,14 @@ class PlayerActivity : ComponentActivity() {
     val player = player ?: return super.dispatchKeyEvent(event)
     val isDown = event.action == KeyEvent.ACTION_DOWN
     val isOk = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+    if (countdown?.isActive == true) {
+      // Everything else belongs to the two buttons.
+      when (event.keyCode) {
+        KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> return true.also { if (!isDown) leave() }
+        KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_NEXT -> return true.also { if (!isDown) playNext(player) }
+      }
+      return nextUp.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+    }
     if (hasError) {
       if (event.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
       if (isOk && isDown && event.repeatCount == 0) {
@@ -243,6 +294,39 @@ class PlayerActivity : ComponentActivity() {
       }
     }
     return super.dispatchKeyEvent(event)
+  }
+
+  private fun countDownToNext(player: ExoPlayer) {
+    nextIndex = player.nextMediaItemIndex
+    val next = queue.getOrNull(nextIndex) ?: return
+    hideMessage()
+    playerView.hideController()
+    playerView.useController = false
+    val title = app.movies.all.value[next.infoKey]?.displayTitle ?: next.title.name
+    nextUp.show(if (next.isEpisode) "Next episode" else "Next video", title, onPlay = { playNext(player) }, onStop = ::leave)
+    countdown = lifecycleScope.launch {
+      for (seconds in NEXT_SECONDS downTo 1) {
+        nextUp.count(seconds)
+        delay(1_000)
+      }
+      playNext(player)
+    }
+  }
+
+  private fun playNext(player: ExoPlayer) {
+    // Only once, and to the one that was announced, wherever the player is by now.
+    if (countdown == null) return
+    cancelCountdown()
+    player.seekToDefaultPosition(nextIndex)
+    player.play()
+  }
+
+  private fun cancelCountdown() {
+    val running = countdown ?: return
+    countdown = null
+    running.cancel()
+    nextUp.isVisible = false
+    playerView.useController = true
   }
 
   private fun skip(player: ExoPlayer, direction: Int, repeatCount: Int) {
@@ -299,11 +383,13 @@ class PlayerActivity : ComponentActivity() {
       visibility = View.GONE
       accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
+    nextUp = NextUp(this)
     val root = FrameLayout(this).apply {
       setBackgroundColor(Color.BLACK)
       addView(playerView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
       addView(titleView, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(48), dp(32), dp(48), 0) })
       addView(messageView, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(80) })
+      addView(nextUp, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(dp(48), 0, dp(48), dp(48)) })
     }
     setContentView(root)
   }
@@ -312,6 +398,7 @@ class PlayerActivity : ComponentActivity() {
     private const val EXTRA_VIDEO = "video"
     private const val SEEK_MS = 10_000L
     private const val RESUME_MESSAGE_MS = 5_000L
+    private const val NEXT_SECONDS = 10
 
     fun intent(context: Context, video: Video): Intent =
       Intent(context, PlayerActivity::class.java).putExtra(EXTRA_VIDEO, video.id)

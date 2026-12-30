@@ -28,6 +28,7 @@ import com.shelf.tv.play.data.PcConfig
 import com.shelf.tv.play.data.Series
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.gdrive.DriveTree
+import com.shelf.tv.play.movies.Films
 import com.shelf.tv.play.movies.infoKey
 import com.shelf.tv.play.player.PlayerActivity
 import com.shelf.tv.play.ui.ConnectionScreen
@@ -36,6 +37,7 @@ import com.shelf.tv.play.ui.FolderScreen
 import com.shelf.tv.play.ui.FilmScreen
 import com.shelf.tv.play.ui.HomeScreen
 import com.shelf.tv.play.ui.LocalMovies
+import com.shelf.tv.play.ui.SearchScreen
 import com.shelf.tv.play.ui.SeriesScreen
 import com.shelf.tv.play.ui.SettingsScreen
 import com.shelf.tv.play.ui.ShelfTvPlayTheme
@@ -60,6 +62,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private const val HOME = "home"
+private const val SEARCH = "search"
 private const val SETTINGS = "settings"
 private const val NEW_PC = "new-pc"
 /** Followed by the id of a PC. */
@@ -91,6 +94,7 @@ private fun Screens() {
     context.startActivity(PlayerActivity.intent(context, copy))
   }
   val movies by context.app.movies.all.collectAsStateWithLifecycle()
+  val films = remember(all, movies) { Films(all, movies) }
   fun openFilm(video: Video) = if (all.isFilm(video)) open(FILM + video.id) else play(video)
   BackHandler(enabled = stack.isNotEmpty()) { back() }
 
@@ -108,11 +112,13 @@ private fun Screens() {
       HOME -> HomeScreen(
         state = state,
         all = all,
+        films = films,
         progress = progress,
         onFolder = { open(it.id) },
         onSeries = { open(it.id) },
         onVideo = ::play,
         onFilm = ::openFilm,
+        onSearch = { open(SEARCH) },
         onRefresh = {
           library.refresh()
           context.app.drive.refresh()
@@ -121,6 +127,7 @@ private fun Screens() {
         onAddPc = { open(NEW_PC) },
         onDrive = { open(DRIVE) },
       )
+      SEARCH -> SearchScreen(state, all, films, progress, onSeries = { open(it.id) }, onFolder = { open(it.id) }, onVideo = ::openFilm)
       SETTINGS -> {
         val drive by context.app.drive.state.collectAsStateWithLifecycle()
         SettingsScreen(state, drive, onPc = { open(PC + it.id) }, onAdd = { open(NEW_PC) }, onDrive = { open(DRIVE) })
@@ -140,7 +147,7 @@ private fun Screens() {
       } else if (screen.startsWith(FILM)) {
         val film = remember(all, screen) { (all.videos + state.videos).firstOrNull { FILM + it.id == screen } }
         val info = film?.let { movies[it.infoKey] }
-        if (film != null) FilmScreen(film, info, all, progress, onVideo = ::play)
+        if (film != null) FilmScreen(film, info, all, films, progress, onVideo = ::play)
         else if (!state.isScanning && !state.isDriveLoading) LaunchedEffect(Unit) { back() }
       } else {
         val folder = remember(state.drives, screen) { state.folder(screen) }

@@ -42,6 +42,7 @@ import com.shelf.tv.play.data.Progress
 import com.shelf.tv.play.data.Series
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.data.isOnGoogleDrive
+import com.shelf.tv.play.movies.Films
 
 internal const val COLUMNS = 4
 
@@ -49,12 +50,14 @@ internal const val COLUMNS = 4
 fun HomeScreen(
   state: LibraryState,
   all: AllInOne,
+  films: Films,
   progress: Map<String, Progress>,
   onFolder: (Folder) -> Unit,
   onSeries: (Series) -> Unit,
   onVideo: (Video) -> Unit,
   /** For a video that was picked from a list rather than to go on with. */
   onFilm: (Video) -> Unit,
+  onSearch: () -> Unit,
   onRefresh: () -> Unit,
   onSettings: () -> Unit,
   onAddPc: () -> Unit,
@@ -64,29 +67,30 @@ fun HomeScreen(
     HomeMessage(state, onRefresh, onSettings, onAddPc, onDrive)
     return
   }
-  val started = remember(all, progress) {
+  val started = remember(films, progress) {
     all.videos.mapNotNull { v -> all.progress(v, progress)?.takeIf { it.isResumable }?.let { v to it } }
-      .sortedByDescending { it.second.updatedAt }.take(15).map { it.first }
+      .sortedByDescending { it.second.updatedAt }.map { it.first }.let(films::oneEach).take(15)
   }
   // On a small collection this would only repeat the list below it.
-  val recent = remember(all) { if (all.videos.size > 10) all.videos.sortedByDescending { it.modifiedMillis }.take(15) else emptyList() }
+  val recent = remember(films) { if (all.videos.size > 10) films.oneEach(all.videos.sortedByDescending { it.modifiedMillis }).take(15) else emptyList() }
   // Folders first, then the films that are not in one.
-  val rows = remember(all) { (all.folders + all.looseVideos).chunked(COLUMNS) }
+  val rows = remember(films) { (all.folders + films.oneEach(all.looseVideos)).chunked(COLUMNS) }
   val hasMovieInfo = LocalMovies.current.isNotEmpty()
-  val slider = remember(all.featured) { SliderState(all.featured) }
+  val featured = remember(films) { films.oneEach(all.featured) }
+  val slider = remember(featured) { SliderState(featured) }
   val focus = rememberFocusMemory(
     "slider".takeIf { all.featured.isNotEmpty() } ?: started.firstOrNull()?.let { "continue|${it.id}" } ?: recent.firstOrNull()?.let { "recent|${it.id}" }
       ?: all.folders.firstOrNull()?.let { "all|${it.id}" } ?: all.looseVideos.firstOrNull()?.let { "all|${it.id}" }
   )
 
   @Composable
-  fun Card(video: Video, key: String, modifier: Modifier, onClick: (Video) -> Unit = onFilm) =
-    VideoCard(video, all.progress(video, progress), { onClick(video) }, modifier.remembered(focus, key), all.source(video))
+  fun Card(video: Video, key: String, modifier: Modifier) =
+    FilmCard(video, all, films, progress, { onFilm(video) }, modifier.remembered(focus, key))
 
   LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = EdgeV), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-    item(key = "header") { Header(state, onRefresh, onSettings) }
+    item(key = "header") { Header(state, onSearch, onRefresh, onSettings) }
     if (all.featured.isNotEmpty()) item(key = "slider") {
-      MovieSlider(slider, { all.progress(it, progress) }, all::source, onFilm, Modifier.padding(horizontal = EdgeH).remembered(focus, "slider"))
+      MovieSlider(slider, { films.progress(it, progress) }, all::source, onFilm, Modifier.padding(horizontal = EdgeH).remembered(focus, "slider"))
     }
     listOf(Triple("continue", "Continue watching", started), Triple("recent", "Recently added", recent)).forEach { (key, title, videos) ->
       if (videos.isNotEmpty()) item(key = key) {
@@ -97,7 +101,12 @@ fun HomeScreen(
             contentPadding = PaddingValues(horizontal = EdgeH, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
           ) {
-            items(videos, key = { it.id }) { Card(it, "$key|${it.id}", Modifier.width(196.dp), if (key == "continue") onVideo else onFilm) }
+            items(videos, key = { it.id }) {
+              val id = "$key|${it.id}"
+              // Goes on with exactly the copy that was started.
+              if (key == "continue") VideoCard(it, all.progress(it, progress), { onVideo(it) }, Modifier.width(196.dp).remembered(focus, id), all.source(it))
+              else Card(it, id, Modifier.width(196.dp))
+            }
           }
         }
       }
@@ -151,7 +160,7 @@ private fun ShelfTitle(title: String, note: String? = null) {
 }
 
 @Composable
-private fun Header(state: LibraryState, onRefresh: () -> Unit, onSettings: () -> Unit) {
+private fun Header(state: LibraryState, onSearch: () -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit) {
   Row(Modifier.fillMaxWidth().padding(horizontal = EdgeH), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
     Column(Modifier.weight(1f)) {
       Text("ShelfTvPlay", style = MaterialTheme.typography.headlineMedium)
@@ -172,6 +181,7 @@ private fun Header(state: LibraryState, onRefresh: () -> Unit, onSettings: () ->
         )
       }
     }
+    OutlinedButton(onClick = onSearch) { Text("Search") }
     OutlinedButton(onClick = onRefresh) { Text("Refresh") }
     OutlinedButton(onClick = onSettings) { Text("Settings") }
   }

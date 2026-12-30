@@ -1,0 +1,89 @@
+package com.shelf.tv.play.player
+
+import android.content.SharedPreferences
+import androidx.annotation.OptIn
+import androidx.core.content.edit
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+
+/** What tells the tracks of a video apart, and still means the same in the next video. */
+data class TrackTraits(val language: String?, val label: String?, val isForced: Boolean = false, val isForDeaf: Boolean = false) {
+  fun encode() = listOf(language.orEmpty(), label.orEmpty(), isForced.toString(), isForDeaf.toString()).joinToString("\n")
+
+  companion object {
+    fun decode(text: String): TrackTraits? = text.split('\n').takeIf { it.size == 4 }?.let { (language, label, forced, deaf) ->
+      TrackTraits(language.ifEmpty { null }, label.ifEmpty { null }, forced.toBoolean(), deaf.toBoolean())
+    }
+
+    /** The track in [tracks] that is most like [wanted], or null if none has its language. */
+    fun closest(wanted: TrackTraits, tracks: List<TrackTraits>): Int? {
+      fun language(traits: TrackTraits) = traits.language?.substringBefore('-')?.lowercase()?.takeIf { it != C.LANGUAGE_UNDETERMINED }
+      fun isCandidate(track: TrackTraits) =
+        if (language(wanted) != null) language(track) == language(wanted)
+        else language(track) == null && track.label != null && track.label.equals(wanted.label, ignoreCase = true)
+      // Subtitles for only the foreign parts are the worst to get by mistake, those for the deaf the next.
+      fun score(track: TrackTraits) =
+        (if (track.isForced == wanted.isForced) 4 else 0) + (if (track.isForDeaf == wanted.isForDeaf) 2 else 0) +
+          (if (track.label.equals(wanted.label, ignoreCase = true)) 1 else 0)
+      return tracks.indices.filter { isCandidate(tracks[it]) }.maxByOrNull { score(tracks[it]) }
+    }
+  }
+}
+
+/** Remembers the audio and subtitles the viewer picked, and picks the same in every other video. */
+@OptIn(UnstableApi::class)
+class TrackMemory(private val prefs: SharedPreferences) {
+  /** The last parameters this class knows of: whatever differs from them was changed by the viewer. */
+  private var known: TrackSelectionParameters? = null
+
+  /** The parameters for a video that has [tracks]. Call once for each video, and use what it returns. */
+  fun apply(tracks: Tracks, current: TrackSelectionParameters): TrackSelectionParameters {
+    val builder = current.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT)
+    find(AUDIO, C.TRACK_TYPE_AUDIO, tracks)?.let(builder::setOverrideForType)
+    val text = find(TEXT, C.TRACK_TYPE_TEXT, tracks)
+    if (text != null) builder.setOverrideForType(text)
+    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+    // Off means off, except for the foreign parts of a film; that is how the player's own "None" works.
+    builder.setIgnoredTextSelectionFlags(if (prefs.getString(TEXT, null) == OFF) C.SELECTION_FLAG_FORCED.inv() else 0)
+    return builder.build().also { known = it }
+  }
+
+  /** Call with every change of the parameters. Saves it if the viewer made it. */
+  fun changed(now: TrackSelectionParameters) {
+    val before = known ?: return
+    known = now
+    val audio = now.override(C.TRACK_TYPE_AUDIO)
+    if (audio != before.override(C.TRACK_TYPE_AUDIO)) prefs.edit { putString(AUDIO, audio?.traits()?.encode()) }
+    val text = now.override(C.TRACK_TYPE_TEXT)
+    if (text != before.override(C.TRACK_TYPE_TEXT) || now.ignoredTextSelectionFlags != before.ignoredTextSelectionFlags ||
+      (C.TRACK_TYPE_TEXT in now.disabledTrackTypes) != (C.TRACK_TYPE_TEXT in before.disabledTrackTypes)
+    ) prefs.edit { putString(TEXT, text?.traits()?.encode() ?: OFF) }
+  }
+
+  private fun find(name: String, type: Int, tracks: Tracks): TrackSelectionOverride? {
+    val wanted = prefs.getString(name, null)?.let(TrackTraits::decode) ?: return null
+    val choices = tracks.groups.filter { it.type == type }
+      .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it } }
+    val index = TrackTraits.closest(wanted, choices.map { (group, track) -> traits(group.getTrackFormat(track)) }) ?: return null
+    return choices[index].let { (group, track) -> TrackSelectionOverride(group.mediaTrackGroup, track) }
+  }
+
+  private fun TrackSelectionParameters.override(type: Int) = overrides.values.firstOrNull { it.type == type && it.trackIndices.isNotEmpty() }
+  private fun TrackSelectionOverride.traits() = traits(mediaTrackGroup.getFormat(trackIndices.first()))
+  private fun traits(format: Format) = TrackTraits(
+    format.language,
+    format.label?.replace('\n', ' '),
+    isForced = format.selectionFlags and C.SELECTION_FLAG_FORCED != 0,
+    isForDeaf = format.roleFlags and (C.ROLE_FLAG_CAPTION or C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND) != 0,
+  )
+
+  private companion object {
+    const val AUDIO = "audio"
+    const val TEXT = "text"
+    const val OFF = "off"
+  }
+}
