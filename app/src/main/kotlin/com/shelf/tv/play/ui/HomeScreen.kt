@@ -37,6 +37,7 @@ import androidx.tv.material3.Text
 import com.shelf.tv.play.data.AllInOne
 import com.shelf.tv.play.data.Folder
 import com.shelf.tv.play.data.LibraryState
+import com.shelf.tv.play.data.PcShare
 import com.shelf.tv.play.data.Progress
 import com.shelf.tv.play.data.Series
 import com.shelf.tv.play.data.Video
@@ -55,11 +56,12 @@ fun HomeScreen(
   /** For a video that was picked from a list rather than to go on with. */
   onFilm: (Video) -> Unit,
   onRefresh: () -> Unit,
-  onConnection: () -> Unit,
+  onSettings: () -> Unit,
+  onAddPc: () -> Unit,
   onDrive: () -> Unit,
 ) {
   if (state.drives.isEmpty()) {
-    HomeMessage(state, onRefresh, onConnection, onDrive)
+    HomeMessage(state, onRefresh, onSettings, onAddPc, onDrive)
     return
   }
   val started = remember(all, progress) {
@@ -82,7 +84,7 @@ fun HomeScreen(
     VideoCard(video, all.progress(video, progress), { onClick(video) }, modifier.remembered(focus, key), all.source(video))
 
   LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = EdgeV), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-    item(key = "header") { Header(state, onRefresh, onConnection, onDrive) }
+    item(key = "header") { Header(state, onRefresh, onSettings) }
     if (all.featured.isNotEmpty()) item(key = "slider") {
       MovieSlider(slider, { all.progress(it, progress) }, all::source, onFilm, Modifier.padding(horizontal = EdgeH).remembered(focus, "slider"))
     }
@@ -120,7 +122,7 @@ fun HomeScreen(
       Row(Modifier.padding(horizontal = EdgeH), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         row.forEach {
           if (it is Folder) {
-            FolderCard(it, { onFolder(it) }, Modifier.weight(1f).remembered(focus, "all|${it.id}"), if (it.isOnGoogleDrive) "Drive" else "PC")
+            FolderCard(it, { onFolder(it) }, Modifier.weight(1f).remembered(focus, "all|${it.id}"), all.source(it))
           } else if (it is Video) {
             Card(it, "all|${it.id}", Modifier.weight(1f))
           }
@@ -149,15 +151,18 @@ private fun ShelfTitle(title: String, note: String? = null) {
 }
 
 @Composable
-private fun Header(state: LibraryState, onRefresh: () -> Unit, onConnection: () -> Unit, onDrive: () -> Unit) {
+private fun Header(state: LibraryState, onRefresh: () -> Unit, onSettings: () -> Unit) {
   Row(Modifier.fillMaxWidth().padding(horizontal = EdgeH), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
     Column(Modifier.weight(1f)) {
       Text("ShelfTvPlay", style = MaterialTheme.typography.headlineMedium)
-      val (drive, pc) = state.drives.partition { it.downloads.isOnGoogleDrive }
-      val sources = "Playing from " + listOfNotNull("your PC".takeIf { pc.isNotEmpty() }, "Google Drive".takeIf { drive.isNotEmpty() }).joinToString(" and ")
-      val problem = state.error ?: state.driveProblem ?: state.skipped.takeIf { it.isNotEmpty() }?.let { "Skipped: ${it.joinToString()}" }
+      val (drive, onPcs) = state.drives.partition { it.downloads.isOnGoogleDrive }
+      val pcs = onPcs.map { PcShare.pcId(it.share) }.toSet()
+      val pcNames = if (state.pcs.size == 1) listOf("your PC").filter { pcs.isNotEmpty() } else state.pcs.filter { it.id in pcs }.map { it.label }
+      val names = pcNames + listOf("Google Drive").filter { drive.isNotEmpty() }
+      val sources = "Playing from " + if (names.size < 2) names.joinToString() else "${names.dropLast(1).joinToString()} and ${names.last()}"
+      val problem = state.error ?: state.driveProblem ?: state.skipped.values.flatten().takeIf { it.isNotEmpty() }?.let { "Skipped: ${it.joinToString()}" }
       when {
-        state.isScanning -> Scanning("Scanning your PC for new videos…", Modifier.padding(top = 4.dp))
+        state.isScanning -> Scanning("Scanning ${if (state.pcs.size == 1) "your PC" else "your PCs"} for new videos…", Modifier.padding(top = 4.dp))
         // Without a connected Drive this is only a quick look whether there is one.
         state.isDriveLoading && drive.isNotEmpty() -> Scanning("Scanning Google Drive for new videos…", Modifier.padding(top = 4.dp))
         else -> Text(
@@ -167,9 +172,8 @@ private fun Header(state: LibraryState, onRefresh: () -> Unit, onConnection: () 
         )
       }
     }
-    OutlinedButton(onClick = onDrive) { Text("Google Drive") }
     OutlinedButton(onClick = onRefresh) { Text("Refresh") }
-    OutlinedButton(onClick = onConnection) { Text("Connection") }
+    OutlinedButton(onClick = onSettings) { Text("Settings") }
   }
 }
 
@@ -184,11 +188,23 @@ private fun Scanning(text: String, modifier: Modifier = Modifier) {
 
 /** Shown while there is nothing to browse: first scan, or the PC could not be read. */
 @Composable
-private fun HomeMessage(state: LibraryState, onRefresh: () -> Unit, onConnection: () -> Unit, onDrive: () -> Unit) {
+private fun HomeMessage(state: LibraryState, onRefresh: () -> Unit, onSettings: () -> Unit, onAddPc: () -> Unit, onDrive: () -> Unit) {
   Column(Modifier.fillMaxSize().padding(horizontal = EdgeH, vertical = EdgeV), verticalArrangement = Arrangement.Center) {
-    if (state.error == null) {
+    if (state.pcs.isEmpty()) {
+      Text("Where are your videos?", style = MaterialTheme.typography.headlineMedium)
+      Text("Add a PC on this network, or Google Drive. You can add more later in Settings.", Modifier.padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      val add = remember { FocusRequester() }
+      LaunchedEffect(Unit) { add.requestFocus() }
+      Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Button(onClick = onAddPc, Modifier.focusRequester(add)) { Text("Add a PC") }
+        OutlinedButton(onClick = onDrive) { Text("Google Drive") }
+      }
+      return@Column
+    }
+    val error = state.error
+    if (error == null || state.isScanning) {
       Text("Finding your videos", style = MaterialTheme.typography.headlineMedium)
-      Scanning("Scanning ${state.config.host}. The first time can take a moment.", Modifier.padding(top = 10.dp, bottom = 24.dp))
+      Scanning("Scanning ${state.pcs.joinToString { it.label }}. The first time can take a moment.", Modifier.padding(top = 10.dp, bottom = 24.dp))
       // Google Drive works without the PC, so do not make the viewer wait for it.
       val driveButton = remember { FocusRequester() }
       LaunchedEffect(Unit) { driveButton.requestFocus() }
@@ -198,10 +214,10 @@ private fun HomeMessage(state: LibraryState, onRefresh: () -> Unit, onConnection
     val retry = remember { FocusRequester() }
     LaunchedEffect(Unit) { retry.requestFocus() }
     Text("No videos to show", style = MaterialTheme.typography.headlineMedium)
-    Text(state.error, Modifier.widthIn(max = 620.dp).padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(error, Modifier.widthIn(max = 620.dp).padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       Button(onClick = onRefresh, Modifier.focusRequester(retry)) { Text("Try again") }
-      OutlinedButton(onClick = onConnection) { Text("Connection") }
+      OutlinedButton(onClick = onSettings) { Text("Settings") }
       OutlinedButton(onClick = onDrive) { Text("Google Drive") }
     }
   }
@@ -214,9 +230,9 @@ class FocusMemory(val initial: String?, private val onFocused: (String) -> Unit)
 }
 
 @Composable
-fun rememberFocusMemory(first: String?): FocusMemory {
+fun rememberFocusMemory(first: String?, exists: (String) -> Boolean = { true }): FocusMemory {
   var last by rememberSaveable { mutableStateOf<String?>(null) }
-  return remember { FocusMemory(last ?: first) { last = it } }
+  return remember { FocusMemory(last?.takeIf(exists) ?: first) { last = it } }
 }
 
 @Composable

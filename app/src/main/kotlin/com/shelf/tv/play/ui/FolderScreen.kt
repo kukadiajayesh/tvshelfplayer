@@ -16,6 +16,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.shelf.tv.play.data.AllInOne
 import com.shelf.tv.play.data.Folder
+import com.shelf.tv.play.data.PcShare
 import com.shelf.tv.play.data.Progress
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.data.driveLetter
@@ -36,7 +37,7 @@ fun FolderScreen(folder: Folder, all: AllInOne, progress: Map<String, Progress>,
     item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
       Column(Modifier.padding(bottom = 4.dp)) {
         Text(folder.name, style = MaterialTheme.typography.headlineMedium)
-        val drive = driveLetter(folder.share)?.let { "$it:" } ?: folder.share
+        val drive = driveLetter(folder.share)?.let { "$it:" } ?: PcShare.name(folder.share)
         Text(if (folder.isOnGoogleDrive) "Google Drive" else "$drive\\${folder.path}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
       }
     }

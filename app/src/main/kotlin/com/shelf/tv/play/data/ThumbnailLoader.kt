@@ -8,7 +8,6 @@ import android.util.LruCache
 import androidx.core.graphics.scale
 import com.shelf.tv.play.gdrive.DriveTree
 import com.shelf.tv.play.gdrive.GoogleDrive
-import com.shelf.tv.play.smb.SmbPool
 import com.hierynomus.smbj.share.File as SmbFile
 import java.io.File
 import java.io.IOException
@@ -19,7 +18,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /** Grabs a still from each video over the network, once, and keeps it on the TV. */
-class ThumbnailLoader(private val folder: File, private val drive: GoogleDrive, private val smb: () -> SmbPool) {
+class ThumbnailLoader(private val folder: File, private val drive: GoogleDrive, private val openFile: (share: String, path: String) -> SmbFile) {
   private val memory = object : LruCache<String, Bitmap>(24 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap) = value.byteCount
   }
@@ -74,7 +73,7 @@ class ThumbnailLoader(private val folder: File, private val drive: GoogleDrive, 
   }
 
   private fun open(video: Video): SmbMediaSource? = try {
-    SmbMediaSource(smb().open(video.share, video.path), video.sizeBytes)
+    SmbMediaSource(openFile(video.share, video.path), video.sizeBytes)
   } catch (_: IOException) {
     null
   }

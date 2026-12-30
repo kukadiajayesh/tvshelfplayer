@@ -5,9 +5,8 @@ import com.shelf.tv.play.gdrive.DriveTree
 val Video.isOnGoogleDrive get() = share == DriveTree.SHARE
 val Folder.isOnGoogleDrive get() = share == DriveTree.SHARE
 
-/** The PC and Google Drive as one collection. A video found in both is shown once. */
+/** All PCs and Google Drive as one collection. A video found on a PC and on Google Drive is shown once. */
 class AllInOne(private val state: LibraryState) {
-  private val isPcReachable = state.isPcReachable
   private val copies: Map<String, Video>
   /** Every video once; the PC's copy stands for both. */
   val videos: List<Video>
@@ -49,7 +48,7 @@ class AllInOne(private val state: LibraryState) {
   fun copyOf(video: Video): Video? = copies[video.id]
 
   /** The copy to play: the PC's, unless the PC could not be reached. */
-  fun playable(video: Video): Video = copyOf(video)?.takeIf { !isPcReachable && !video.isOnGoogleDrive } ?: video
+  fun playable(video: Video): Video = copyOf(video)?.takeIf { !video.isOnGoogleDrive && PcShare.pcId(video.share) in state.unreachable } ?: video
 
   /** Whether [video] stands for itself, and so has a page of its own, unlike an episode or a lesson in a folder. */
   fun isFilm(video: Video) = video.id !in episodes && (video.id in loose || video.title.isSpecific)
@@ -57,10 +56,14 @@ class AllInOne(private val state: LibraryState) {
   private val loose by lazy { looseVideos.map { it.id }.toSet() }
 
   fun source(video: Video) = when {
-    copyOf(video) != null -> "PC + Drive"
+    copyOf(video) != null -> "${pcOf(listOfNotNull(video, copyOf(video)).first { !it.isOnGoogleDrive }.share)} + Drive"
     video.isOnGoogleDrive -> "Drive"
-    else -> "PC"
+    else -> pcOf(video.share)
   }
+  fun source(folder: Folder) = if (folder.isOnGoogleDrive) "Drive" else pcOf(folder.share)
+
+  /** With a single PC its name would only be noise. */
+  private fun pcOf(share: String) = if (state.pcs.size < 2) "PC" else state.pcs.firstOrNull { it.id == PcShare.pcId(share) }?.label ?: "PC"
 
   /** The most recent of the copies' progress, so either one continues where the other stopped. */
   fun progress(video: Video, all: Map<String, Progress>): Progress? =

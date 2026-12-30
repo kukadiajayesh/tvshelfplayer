@@ -2,40 +2,49 @@ package com.shelf.tv.play.data
 
 import android.os.SystemClock
 import com.shelf.tv.play.smb.DownloadsScanner
+import com.shelf.tv.play.smb.FilesOfPc
 import com.shelf.tv.play.smb.SmbPool
 import com.shelf.tv.play.smb.apiStatus
 import com.shelf.tv.play.smb.causes
 import com.hierynomus.mserref.NtStatus
+import com.hierynomus.smbj.share.File
 import com.rapid7.client.dcerpc.RPCException
 import java.io.IOException
 import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class LibraryState(
-  val config: PcConfig,
+  val pcs: List<PcConfig>,
   val drives: List<Drive> = emptyList(),
   val isScanning: Boolean = false,
-  /** Set when the last scan failed as a whole. Drives from an earlier scan stay available. */
-  val error: String? = null,
-  /** How the last finished scan went. Unlike [error], it stays while a new scan runs. */
-  val isPcReachable: Boolean = true,
+  /** What went wrong with a PC in the last scan, by its id. Its drives from an earlier scan stay available. */
+  val problems: Map<String, String> = emptyMap(),
+  /** The PCs that did not answer last time, by id. Unlike [problems], it stays while a new scan runs. */
+  val unreachable: Set<String> = emptySet(),
   val isDriveLoading: Boolean = false,
   val driveProblem: String? = null,
-  /** Drives that could not be opened, with the reason. */
-  val skipped: List<String> = emptyList(),
+  /** Drives that could not be opened, with the reason, by the id of their PC. */
+  val skipped: Map<String, List<String>> = emptyMap(),
 ) {
+  val error: String? get() = problems.values.joinToString(" ").ifEmpty { null }
   val videos: List<Video> by lazy { drives.flatMap { it.downloads.allVideos() } }
 
   fun folder(id: String): Folder? = drives.firstNotNullOfOrNull { it.downloads.find(id) }
@@ -52,73 +61,151 @@ data class LibraryState(
 
 class LibraryRepository(private val store: ConfigStore, private val saved: SavedLibrary, private val scope: CoroutineScope) {
   // Starts with what the last scan found; the first refresh brings it up to date.
-  private val mutableState = MutableStateFlow(store.load().let { LibraryState(it, saved.load(it.owner)) })
+  private val mutableState = MutableStateFlow(store.load().let { LibraryState(it, saved.load(ownerOf(it))) })
   val state: StateFlow<LibraryState> = mutableState
 
-  @Volatile var smb = SmbPool(mutableState.value.config)
-    private set
+  private val pools = ConcurrentHashMap(mutableState.value.pcs.associate { it.id to SmbPool(it) })
+  /** One change of the list of PCs at a time. */
+  private val changes = Mutex()
   private var scan: Job? = null
   private var lastScanAt = 0L
 
-  /** Scans when nothing has been loaded yet or the list is old. Cheap to call often. */
+  /** Opens a file on whichever PC [share] is. Blocks. */
+  fun open(share: String, path: String): File {
+    val pool = pools[PcShare.pcId(share)] ?: throw IOException("This PC was removed")
+    return pool.open(PcShare.name(share), path)
+  }
+
+  /** Scans when nothing has been loaded yet or the list is old, and otherwise only what failed. Cheap to call often. */
   fun refreshIfStale() {
-    val old = lastScanAt == 0L || SystemClock.elapsedRealtime() - lastScanAt > STALE_MS
-    if (old && scan?.isActive != true) refresh()
+    if (scan?.isActive == true) return
+    val isOld = lastScanAt == 0L || SystemClock.elapsedRealtime() - lastScanAt > STALE_MS
+    if (isOld) refresh() else mutableState.value.let { state -> scan(state.pcs.filter { it.id in state.problems }) }
   }
 
-  fun refresh() {
-    val config = mutableState.value.config
-    if (!config.isComplete) return
+  /** Scans all PCs side by side. Each one's videos appear as soon as it is done, whatever the others do. */
+  fun refresh() = scan(mutableState.value.pcs)
+
+  private fun scan(pcs: List<PcConfig>) {
+    if (pcs.isEmpty()) return
     scan?.cancel()
-    if (config.needsPassword) {
-      mutableState.update { it.copy(isScanning = false, error = "Choose Connection and enter the password for ${config.username}.", isPcReachable = false) }
-      return
-    }
+    // Marked right away, so nobody takes the moment before the scan starts for the end of one.
+    mutableState.update { it.copy(isScanning = true, problems = it.problems - pcs.map { pc -> pc.id }.toSet()) }
     scan = scope.launch {
-      mutableState.update { it.copy(isScanning = true, error = null) }
-      try {
-        val (drives, skipped) = scan(smb)
-        mutableState.update { it.copy(drives = drives, skipped = skipped, isScanning = false, isPcReachable = true) }
-        lastScanAt = SystemClock.elapsedRealtime()
-        withContext(Dispatchers.IO) { saved.save(config.owner, drives) }
-      } catch (e: CancellationException) {
-        throw e
-      } catch (e: Exception) {
-        mutableState.update { it.copy(isScanning = false, error = explain(e, config), isPcReachable = false) }
+      val answered = coroutineScope { pcs.map { async { refresh(it) } }.awaitAll() }
+      mutableState.update { it.copy(isScanning = false) }
+      if (answered.any { it }) {
+        if (pcs.size == mutableState.value.pcs.size) lastScanAt = SystemClock.elapsedRealtime()
+        save()
       }
     }
   }
 
-  /** Call when a video could not be read, so other copies are used until a scan works again. */
-  fun markUnreachable() = mutableState.update { it.copy(isPcReachable = false) }
+  private suspend fun refresh(pc: PcConfig): Boolean {
+    fun failed(problem: String) =
+      mutableState.update { it.copy(problems = it.problems + (pc.id to problem), unreachable = it.unreachable + pc.id) }
+    if (pc.needsPassword) {
+      failed("Open Settings and enter the password for ${pc.username} on ${pc.label}.")
+      return false
+    }
+    return try {
+      val (drives, skipped) = scan(pc, pools.getValue(pc.id))
+      mutableState.update { it.with(pc, drives, skipped) }
+      true
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      currentCoroutineContext().ensureActive()
+      failed(explain(e, pc))
+      false
+    }
+  }
 
-  /** Tries [config] and keeps it only if it works. Returns what went wrong, or null. */
-  suspend fun connect(config: PcConfig): String? {
-    val pool = SmbPool(config)
+  private fun LibraryState.with(pc: PcConfig, found: List<Drive>, skippedShares: List<String>) = copy(
+    // In the order of the PCs, so nothing jumps around when another one is faster this time.
+    drives = pcs.flatMap { p -> if (p.id == pc.id) found else drives.filter { PcShare.pcId(it.share) == p.id } },
+    skipped = if (skippedShares.isEmpty()) skipped - pc.id else skipped + (pc.id to skippedShares),
+    problems = problems - pc.id,
+    unreachable = unreachable - pc.id,
+  )
+
+  /** Call when [video] could not be read, so other copies are used until a scan of its PC works again. */
+  fun markUnreachable(video: Video) = mutableState.update { it.copy(unreachable = it.unreachable + PcShare.pcId(video.share)) }
+
+  /**
+   * Tries [config] and keeps it only if it works: instead of the PC with the same id, or as another one if [isNew].
+   * Returns what went wrong, or null.
+   */
+  suspend fun connect(config: PcConfig, isNew: Boolean): String? {
+    val others = mutableState.value.pcs.filter { isNew || it.id != config.id }
+    if (others.any { it.host.equals(config.host, ignoreCase = true) && it.username.equals(config.username, ignoreCase = true) }) {
+      return "${config.host} is in your list already. Choose it there to change it."
+    }
+    val pc = if (!isNew) config else config.copy(id = if (others.isEmpty()) "" else withContext(Dispatchers.IO) { store.newId() })
+    val pool = SmbPool(pc)
     try {
-      val (drives, skipped) = scan(pool)
-      scan?.cancel()
-      withContext(Dispatchers.IO) {
-        store.save(config)
-        saved.save(config.owner, drives)
-      }
-      val old = smb
-      smb = pool
-      lastScanAt = SystemClock.elapsedRealtime()
-      mutableState.value = LibraryState(config, drives, skipped = skipped)
-      scope.launch(Dispatchers.IO) { old.close() }
+      val (drives, skipped) = scan(pc, pool)
+      // Leaving the screen may stop the attempt, but not the change halfway.
+      scope.async { keep(pc, isNew, pool, drives, skipped) }.await()
       return null
     } catch (e: Exception) {
-      scope.launch(Dispatchers.IO) { pool.close() }
-      if (e is CancellationException) throw e
-      return explain(e, config)
+      if (e is CancellationException) {
+        // The change may be under way already, and then it needs the pool.
+        scope.launch(Dispatchers.IO) { changes.withLock { if (pools[pc.id] !== pool) pool.close() } }
+        throw e
+      }
+      scope.launch(Dispatchers.IO) { if (pools[pc.id] !== pool) pool.close() }
+      return explain(e, pc)
     }
   }
 
-  private suspend fun scan(pool: SmbPool): Pair<List<Drive>, List<String>> = coroutineScope {
-    val shares = runInterruptible(Dispatchers.IO) { pool.shareNames() }
-    if (shares.isEmpty()) throw LibraryException("The PC answered, but it is not sharing any drives with this account.")
-    val scanner = DownloadsScanner(pool)
+  private suspend fun keep(pc: PcConfig, isNew: Boolean, pool: SmbPool, drives: List<Drive>, skipped: List<String>) = changes.withLock {
+    val wasScanning = scan?.isActive == true
+    scan?.cancelAndJoin()
+    val before = mutableState.value.pcs
+    val pcs = if (isNew) before + pc else before.map { if (it.id == pc.id) pc else it }
+    // First, so that nothing has changed yet if the TV cannot save it.
+    withContext(Dispatchers.IO) { store.save(pcs, changed = pc) }
+    val old = pools.put(pc.id, pool)
+    mutableState.update { it.copy(pcs = pcs, isScanning = false).with(pc, drives, skipped) }
+    save()
+    if (old != null) withContext(Dispatchers.IO) { old.close() }
+    // The other PCs were interrupted for this.
+    if (wasScanning) refresh()
+  }
+
+  /** Forgets a PC with its login. Its files are not touched. Goes on when the caller is cancelled. */
+  suspend fun remove(pcId: String) = scope.async {
+    changes.withLock {
+      val wasScanning = scan?.isActive == true
+      scan?.cancelAndJoin()
+      val pcs = mutableState.value.pcs.filter { it.id != pcId }
+      withContext(Dispatchers.IO) { store.save(pcs) }
+      mutableState.update { state ->
+        state.copy(
+          pcs = pcs,
+          drives = state.drives.filter { PcShare.pcId(it.share) != pcId },
+          skipped = state.skipped - pcId,
+          problems = state.problems - pcId,
+          unreachable = state.unreachable - pcId,
+          isScanning = false,
+        )
+      }
+      withContext(Dispatchers.IO) { pools.remove(pcId)?.close() }
+      save()
+      if (wasScanning) refresh()
+    }
+  }.await()
+
+  private suspend fun save() = withContext(Dispatchers.IO) { mutableState.value.let { saved.save(ownerOf(it.pcs), it.drives) } }
+
+  private fun ownerOf(pcs: List<PcConfig>) = pcs.joinToString("\n") { it.owner }
+
+  private suspend fun scan(pc: PcConfig, pool: SmbPool): Pair<List<Drive>, List<String>> = coroutineScope {
+    val files = FilesOfPc(pc.id, pool)
+    val shares = runInterruptible(Dispatchers.IO) { files.shareNames() }
+    if (shares.isEmpty()) throw LibraryException("${pc.label} answered, but it is not sharing any drives with this account.")
+    val scanner = DownloadsScanner(files)
     val results = shares.map { share ->
       async {
         share to try {
@@ -134,11 +221,11 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
     val drives = results.mapNotNull { it.second.getOrNull() }
     val skipped = results.filter { it.second.isFailure }.map { (share, result) ->
       val denied = result.exceptionOrNull()?.apiStatus() == NtStatus.STATUS_ACCESS_DENIED
-      "$share (${if (denied) "no permission" else "could not open"})"
+      "${PcShare.name(share)} (${if (denied) "no permission" else "could not open"})"
     }
     if (drives.isEmpty()) {
       throw LibraryException(
-        "Connected, but found no Downloads folder on: ${shares.joinToString()}." +
+        "${pc.label} has no Downloads folder on: ${shares.joinToString { PcShare.name(it) }}." +
           if (skipped.isEmpty()) "" else " Could not open: ${skipped.joinToString()}."
       )
     }
@@ -149,13 +236,13 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
     val status = e.apiStatus()
     return when {
       e is LibraryException -> e.message!!
-      status in BAD_LOGIN -> "${config.host} did not accept that username and password."
+      status in BAD_LOGIN -> "${config.label} did not accept that username and password."
       status == NtStatus.STATUS_ACCESS_DENIED || e.causes().any { it is RPCException } ->
-        "${config.host} refused to list its drives. Check the account, or type the share names under Connection."
+        "${config.label} refused to list its drives. Check the account, or type the share names in Settings."
       e.causes().any { it is UnknownHostException } ->
         "No PC called “${config.host}” was found. Try its IP address instead, such as 192.168.1.20."
-      status != null -> "${config.host} answered with an error (${status.name})."
-      else -> "Can't reach ${config.host}. Check that the PC is awake, on the same network, and has file sharing turned on."
+      status != null -> "${config.label} answered with an error (${status.name})."
+      else -> "Can't reach ${config.label}. Check that the PC is awake, on the same network, and has file sharing turned on."
     }
   }
 

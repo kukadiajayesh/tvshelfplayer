@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import com.shelf.tv.play.data.AllInOne
+import com.shelf.tv.play.data.PcConfig
 import com.shelf.tv.play.data.Series
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.gdrive.DriveTree
@@ -36,6 +37,7 @@ import com.shelf.tv.play.ui.FilmScreen
 import com.shelf.tv.play.ui.HomeScreen
 import com.shelf.tv.play.ui.LocalMovies
 import com.shelf.tv.play.ui.SeriesScreen
+import com.shelf.tv.play.ui.SettingsScreen
 import com.shelf.tv.play.ui.ShelfTvPlayTheme
 
 class MainActivity : ComponentActivity() {
@@ -58,7 +60,10 @@ class MainActivity : ComponentActivity() {
 }
 
 private const val HOME = "home"
-private const val CONNECTION = "connection"
+private const val SETTINGS = "settings"
+private const val NEW_PC = "new-pc"
+/** Followed by the id of a PC. */
+private const val PC = "pc-settings:"
 private const val DRIVE = "drive"
 /** Followed by a video id. No folder id starts like this: a share name cannot contain a colon. */
 private const val FILM = "film:"
@@ -69,8 +74,8 @@ private fun Screens() {
   val library = context.app.library
   val state by context.app.everything.collectAsStateWithLifecycle()
   val progress by context.app.progress.all.collectAsStateWithLifecycle()
-  val all = remember(state.drives, state.isPcReachable) { AllInOne(state) }
-  // Screens on top of Home, oldest first: CONNECTION, DRIVE or a folder id.
+  val all = remember(state.drives, state.unreachable, state.pcs) { AllInOne(state) }
+  // Screens on top of Home, oldest first: one of the constants above or a folder id.
   var stack by rememberSaveable { mutableStateOf(emptyList<String>()) }
   val saved = rememberSaveableStateHolder()
 
@@ -89,7 +94,7 @@ private fun Screens() {
   fun openFilm(video: Video) = if (all.isFilm(video)) open(FILM + video.id) else play(video)
   BackHandler(enabled = stack.isNotEmpty()) { back() }
 
-  val screen = if (state.config.isComplete) stack.lastOrNull() ?: HOME else CONNECTION
+  val screen = stack.lastOrNull() ?: HOME
   // Android hands the focus of a screen that disappears to the next one before its cards can notice,
   // and the focused card would not look focused. A frame in between leaves nothing to hand over.
   val isReady by key(screen) {
@@ -112,16 +117,26 @@ private fun Screens() {
           library.refresh()
           context.app.drive.refresh()
         },
-        onConnection = { open(CONNECTION) },
+        onSettings = { open(SETTINGS) },
+        onAddPc = { open(NEW_PC) },
         onDrive = { open(DRIVE) },
       )
-      CONNECTION -> ConnectionScreen(state.config, library::connect, onDone = { stack = emptyList() })
+      SETTINGS -> {
+        val drive by context.app.drive.state.collectAsStateWithLifecycle()
+        SettingsScreen(state, drive, onPc = { open(PC + it.id) }, onAdd = { open(NEW_PC) }, onDrive = { open(DRIVE) })
+      }
+      NEW_PC -> ConnectionScreen(PcConfig(), { library.connect(it, isNew = true) }, onRemove = null, onDone = ::back)
       DRIVE -> DriveScreen(context.app.drive, onDone = ::back)
       else -> if (screen.startsWith(Series.ID_PREFIX)) {
         val series = remember(all, screen) { all.series.firstOrNull { it.id == screen } }
         if (series != null) SeriesScreen(series, all, progress, onVideo = ::play)
         // Nothing left of it since it was opened.
         else if (!state.isScanning && !state.isDriveLoading) LaunchedEffect(Unit) { back() }
+      } else if (screen.startsWith(PC)) {
+        // As it was when the screen opened: removing it must not close the screen before that is finished.
+        val pc = remember { state.pcs.firstOrNull { PC + it.id == screen } }
+        if (pc != null) ConnectionScreen(pc, { library.connect(it, isNew = false) }, onRemove = { library.remove(pc.id) }, onDone = ::back)
+        else LaunchedEffect(Unit) { back() }
       } else if (screen.startsWith(FILM)) {
         val film = remember(all, screen) { (all.videos + state.videos).firstOrNull { FILM + it.id == screen } }
         val info = film?.let { movies[it.infoKey] }

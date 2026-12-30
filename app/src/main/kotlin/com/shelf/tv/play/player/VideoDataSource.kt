@@ -11,7 +11,7 @@ import androidx.media3.datasource.TransferListener
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.gdrive.DriveTree
 import com.shelf.tv.play.gdrive.GoogleDrive
-import com.shelf.tv.play.smb.SmbPool
+import com.hierynomus.smbj.share.File
 
 /** Reads from the PC or from Google Drive, whichever the address points to. */
 @OptIn(UnstableApi::class)
@@ -41,8 +41,8 @@ class VideoDataSource(private val pc: SmbDataSource, private val drive: GoogleDr
   override fun getResponseHeaders(): Map<String, List<String>> = active.responseHeaders
   override fun close() = active.close()
 
-  class Factory(private val smb: () -> SmbPool, private val drive: GoogleDrive) : DataSource.Factory {
-    override fun createDataSource() = VideoDataSource(SmbDataSource(smb()), drive)
+  class Factory(private val openFile: (share: String, path: String) -> File, private val drive: GoogleDrive) : DataSource.Factory {
+    override fun createDataSource() = VideoDataSource(SmbDataSource(openFile), drive)
   }
 
   companion object {

@@ -107,7 +107,7 @@ class PlayerActivity : ComponentActivity() {
       .setEnableDecoderFallback(true)
     val movieAudio = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
     val player = ExoPlayer.Builder(this, renderers)
-      .setMediaSourceFactory(DefaultMediaSourceFactory(VideoDataSource.Factory({ app.library.smb }, app.drive)))
+      .setMediaSourceFactory(DefaultMediaSourceFactory(VideoDataSource.Factory(app.library::open, app.drive)))
       .setAudioAttributes(movieAudio, /* handleAudioFocus = */ true)
       .setHandleAudioBecomingNoisy(true)
       .setSeekBackIncrementMs(SEEK_MS)
@@ -197,7 +197,7 @@ class PlayerActivity : ComponentActivity() {
       val needsSignIn = generateSequence<Throwable>(error) { it.cause }.take(20).any { it is GoogleDrive.SignInNeeded }
       val video = queue.firstOrNull { it.id == currentId }
       val hasDriveCopy = isConnection && video?.isOnGoogleDrive == false && AllInOne(app.everything.value).copyOf(video) != null
-      if (hasDriveCopy) app.library.markUnreachable()
+      if (hasDriveCopy) app.library.markUnreachable(video)
       showMessage(
         if (hasDriveCopy) "The PC is not answering. Press Back and choose this video again to play it from Google Drive."
         else if (needsSignIn) "Google Drive needs you to sign in again. Press Back to do that."

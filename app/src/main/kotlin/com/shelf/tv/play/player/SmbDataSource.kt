@@ -6,7 +6,6 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
-import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import com.shelf.tv.play.smb.SmbPool
@@ -16,7 +15,7 @@ import com.hierynomus.smbj.share.File
 
 /** Lets ExoPlayer read `pc://share/path` straight from the PC. Used for videos and subtitle files. */
 @OptIn(UnstableApi::class)
-class SmbDataSource(private val smb: SmbPool) : BaseDataSource(/* isNetwork = */ true) {
+class SmbDataSource(private val openFile: (share: String, path: String) -> File) : BaseDataSource(/* isNetwork = */ true) {
   private var uri: Uri? = null
   private var file: File? = null
   private var filePosition = 0L
@@ -32,7 +31,7 @@ class SmbDataSource(private val smb: SmbPool) : BaseDataSource(/* isNetwork = */
   override fun open(dataSpec: DataSpec): Long = translateErrors {
     transferInitializing(dataSpec)
     uri = dataSpec.uri
-    val file = smb.open(dataSpec.uri.share, dataSpec.uri.sharePath).also { file = it }
+    val file = openFile(dataSpec.uri.share, dataSpec.uri.sharePath).also { file = it }
     val size = file.fileInformation.standardInformation.endOfFile
     if (dataSpec.position > size) {
       throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
@@ -92,10 +91,6 @@ class SmbDataSource(private val smb: SmbPool) : BaseDataSource(/* isNetwork = */
       e.rethrowIfInterrupted()
       throw e.asIOException()
     }
-
-  class Factory(private val smb: () -> SmbPool) : DataSource.Factory {
-    override fun createDataSource() = SmbDataSource(smb())
-  }
 
   companion object {
     private const val FIRST_READ = 128 * 1024

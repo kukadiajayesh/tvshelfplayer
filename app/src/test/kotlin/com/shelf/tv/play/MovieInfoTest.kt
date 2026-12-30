@@ -32,7 +32,7 @@ class MovieInfoTest {
       Folder("H", "Downloads\\Show", "Show", emptyList(), listOf(video("Show.2019.S01E01.mkv", 1), video("Show.S01E02.2019.mkv", 1))),
     )
     val loose = listOf(video("Film.2020.1080p.x265.mkv", 900_000_000), video("Film.2020.2160p.mkv", 9_000_000_000), video("Birthday (2021).mp4", 900_000_000), video("Undated.1080p.mkv", 900_000_000), video("Short.1080p.mkv", 5), video("Holiday.mp4", 900_000_000))
-    val found = Subjects.of(AllInOne(LibraryState(PcConfig("pc"), listOf(Drive("H", Folder("H", "Downloads", "Downloads", folders, loose))))))
+    val found = Subjects.of(AllInOne(LibraryState(listOf(PcConfig("pc")), listOf(Drive("H", Folder("H", "Downloads", "Downloads", folders, loose))))))
     assertEquals(setOf("Show", "Film", "Undated"), found.map { it.title }.toSet())
     // Only the file's own name, never the folders it is in.
     assertFalse(found.any { '\\' in it.name })

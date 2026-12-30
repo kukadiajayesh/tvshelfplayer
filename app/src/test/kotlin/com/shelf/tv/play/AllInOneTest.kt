@@ -24,7 +24,7 @@ class AllInOneTest {
     Folder("H", "Downloads", "Downloads", emptyList(), files.map { (name, size) -> Video("H", "Downloads\\$name", VideoTitle.parse(name), size, 0) }),
   )
   private fun all(pc: Drive?, drive: Folder, isPcReachable: Boolean = true) =
-    AllInOne(LibraryState(PcConfig("pc"), listOfNotNull(pc, Drive(DriveTree.SHARE, drive)), isPcReachable = isPcReachable))
+    AllInOne(LibraryState(listOf(PcConfig("pc")), listOfNotNull(pc, Drive(DriveTree.SHARE, drive)), unreachable = if (isPcReachable) emptySet() else setOf("")))
 
   @Test fun buildsFoldersFromGooglesFlatList() {
     val root = tree(
@@ -48,7 +48,7 @@ class AllInOneTest {
   }
 
   @Test fun playsOnInsideADriveFolder() {
-    val state = LibraryState(PcConfig("pc"), listOf(Drive(DriveTree.SHARE, tree(folder("Show"), file("1.mkv", "id-Show"), file("2.mkv", "id-Show"), file("a.mkv")))))
+    val state = LibraryState(listOf(PcConfig("pc")), listOf(Drive(DriveTree.SHARE, tree(folder("Show"), file("1.mkv", "id-Show"), file("2.mkv", "id-Show"), file("a.mkv")))))
     assertEquals(2, state.queueFor(state.videos.first { it.title.name == "1" }).size)
     assertEquals(1, state.queueFor(state.videos.first { it.title.name == "a" }).size)
   }
@@ -96,7 +96,7 @@ class AllInOneTest {
     fun video(name: String, modified: Long) = Video("H", "Downloads\\$name", VideoTitle.parse(name), 1, modified)
     val videos = listOf(video("Old.2020.1080p.mkv", 1), video("New.2024.1080p.mkv", 2), video("New.2024.2160p.mkv", 3), video("Lesson 1.mp4", 9))
     fun featured(videos: List<Video>) =
-      AllInOne(LibraryState(PcConfig("pc"), listOf(Drive("H", Folder("H", "Downloads", "Downloads", emptyList(), videos))))).featured
+      AllInOne(LibraryState(listOf(PcConfig("pc")), listOf(Drive("H", Folder("H", "Downloads", "Downloads", emptyList(), videos))))).featured
     assertEquals(listOf("New (2024) 4K", "Old (2020) 1080p"), featured(videos).map { "${it.title.name} ${it.title.quality}" })
     assertEquals(listOf("Lesson 1"), featured(videos.takeLast(1)).map { it.title.name })
   }
@@ -112,7 +112,7 @@ class AllInOneTest {
     val lesson = Video("H", "Downloads\\Course\\1.mp4", VideoTitle.parse("1.mp4"), 1, 0)
     val course = Folder("H", "Downloads\\Course", "Course", emptyList(), listOf(lesson, lesson.copy(path = "Downloads\\Course\\Film (2020).mkv", title = VideoTitle.parse("Film (2020).mkv"))))
     val loose = listOf("Show.S01E01.mkv", "Clip.mp4").map { Video("H", "Downloads\\$it", VideoTitle.parse(it), 1, 0) }
-    val all = AllInOne(LibraryState(PcConfig("pc"), listOf(Drive("H", Folder("H", "Downloads", "Downloads", listOf(course), loose)))))
+    val all = AllInOne(LibraryState(listOf(PcConfig("pc")), listOf(Drive("H", Folder("H", "Downloads", "Downloads", listOf(course), loose)))))
     assertEquals(setOf("Film (2020)", "Clip"), all.videos.filter(all::isFilm).map { it.title.name }.toSet())
   }
 

@@ -12,30 +12,58 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Remembers the PC connection. The password is encrypted with a key that never leaves the TV. */
+/** Remembers the PCs. The passwords are encrypted with a key that never leaves the TV. */
 class ConfigStore(context: Context) {
   private val prefs = context.getSharedPreferences("connection", Context.MODE_PRIVATE)
 
-  /** What was saved on the TV, or else the values built in from connection.properties. */
-  fun load(): PcConfig {
-    if (!prefs.contains("host")) {
-      return PcConfig(BuildConfig.PC_HOST, BuildConfig.PC_USERNAME, BuildConfig.PC_PASSWORD, BuildConfig.PC_SHARES)
-    }
+  /** What was saved on the TV, or else the PC built in from connection.properties. */
+  fun load(): List<PcConfig> {
+    val ids = prefs.getString(IDS, null)
+      ?: return listOf(
+        // Before there could be several, only the first PC was saved.
+        if (prefs.contains("host")) load("") else PcConfig(BuildConfig.PC_HOST, BuildConfig.PC_USERNAME, BuildConfig.PC_PASSWORD, BuildConfig.PC_SHARES)
+      ).filter { it.isComplete }
+    return ids.split(',').filter { it.isNotEmpty() }.map { load(if (it == FIRST) "" else it) }
+  }
+
+  private fun load(id: String): PcConfig {
+    fun text(name: String) = prefs.getString(key(id, name), "").orEmpty()
     return PcConfig(
-      host = prefs.getString("host", "").orEmpty(),
-      username = prefs.getString("username", "").orEmpty(),
+      host = text("host"),
+      username = text("username"),
       // An unreadable password (for example after a key reset) just has to be typed again.
-      password = prefs.getString("password", null)?.let { runCatching { decrypt(it) }.getOrNull() }.orEmpty(),
-      shares = prefs.getString("shares", "").orEmpty(),
+      password = prefs.getString(key(id, "password"), null)?.let { runCatching { decrypt(it) }.getOrNull() }.orEmpty(),
+      shares = text("shares"),
+      name = text("name"),
+      id = id,
     )
   }
 
-  fun save(config: PcConfig) = prefs.edit {
-    putString("host", config.host)
-    putString("username", config.username)
-    putString("password", encrypt(config.password))
-    putString("shares", config.shares)
+  /**
+   * Saves that there are exactly [all]; what is not among them is forgotten, password included.
+   * Only [changed] is written anew: a password that could not be read this time must not be replaced by nothing.
+   */
+  fun save(all: List<PcConfig>, changed: PcConfig? = null) = prefs.edit {
+    val before = prefs.getString(IDS, FIRST).orEmpty().split(',').filter { it.isNotEmpty() }.map { if (it == FIRST) "" else it }
+    (before - all.map { it.id }.toSet()).forEach { id -> FIELDS.forEach { remove(key(id, it)) } }
+    all.filter { it.id == changed?.id || !prefs.contains(key(it.id, "host")) }.forEach { pc ->
+      putString(key(pc.id, "host"), pc.host)
+      putString(key(pc.id, "username"), pc.username)
+      putString(key(pc.id, "password"), encrypt(pc.password))
+      putString(key(pc.id, "shares"), pc.shares)
+      putString(key(pc.id, "name"), pc.name)
+    }
+    putString(IDS, all.joinToString(",") { it.id.ifEmpty { FIRST } })
   }
+
+  /** An id no added PC had before: what is remembered about the videos of a removed one must not turn up on another. */
+  fun newId(): String {
+    val number = prefs.getInt(LAST_NUMBER, 1) + 1
+    prefs.edit { putInt(LAST_NUMBER, number) }
+    return "pc$number"
+  }
+
+  private fun key(id: String, name: String) = if (id.isEmpty()) name else "$id.$name"
 
   private fun key(): SecretKey {
     val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -65,6 +93,10 @@ class ConfigStore(context: Context) {
   }
 
   private companion object {
+    const val IDS = "ids"
+    const val FIRST = "first"
+    const val LAST_NUMBER = "last-number"
+    val FIELDS = listOf("host", "username", "password", "shares", "name")
     const val KEY_ALIAS = "pc-password"
     const val TRANSFORMATION = "AES/GCM/NoPadding"
     const val IV_BYTES = 12

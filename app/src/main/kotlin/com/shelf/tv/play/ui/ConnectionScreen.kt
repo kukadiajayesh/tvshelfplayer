@@ -38,18 +38,21 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import com.shelf.tv.play.data.PcConfig
 import kotlinx.coroutines.launch
 
-/** Asks for the PC's address and account, and only saves them once they work. */
+/** Asks for a PC's address and account, and only saves them once they work. [onRemove] is missing for a new PC. */
 @Composable
-fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, onDone: () -> Unit) {
+fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, onRemove: (suspend () -> Unit)?, onDone: () -> Unit) {
+  var name by remember { mutableStateOf(current.name) }
   var host by remember { mutableStateOf(current.host) }
   var username by remember { mutableStateOf(current.username) }
   var password by remember { mutableStateOf(current.password) }
   var shares by remember { mutableStateOf(current.shares) }
   var isConnecting by remember { mutableStateOf(false) }
+  var isSureToRemove by remember { mutableStateOf(false) }
   var error by remember { mutableStateOf<String?>(null) }
   val scope = rememberCoroutineScope()
   val first = remember { FocusRequester() }
@@ -64,7 +67,7 @@ fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, 
     isConnecting = true
     error = null
     scope.launch {
-      error = connect(PcConfig(host.trim(), username.trim(), password, shares.trim()))
+      error = connect(current.copy(host = host.trim(), username = username.trim(), password = password, shares = shares.trim(), name = name.trim()))
       isConnecting = false
       if (error == null) onDone()
     }
@@ -75,13 +78,22 @@ fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, 
     horizontalArrangement = Arrangement.spacedBy(56.dp),
   ) {
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Text("Connect to your PC", Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.headlineMedium)
+      Text(if (onRemove == null) "Add a PC" else current.label, Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.headlineMedium)
       Field("IP address of the PC", host, { host = it }, Modifier.focusRequester(first), KeyboardType.Uri)
       Field("Windows username or account email", username, { username = it })
       Field("Password", password, { password = it }, keyboardType = KeyboardType.Password)
-      Field("Share names (optional, separated by commas)", shares, { shares = it }, imeAction = ImeAction.Done)
+      Field("Share names (optional, separated by commas)", shares, { shares = it })
+      Field("Your name for this PC (optional)", name, { name = it }, imeAction = ImeAction.Done)
       Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         Button(onClick = ::submit) { Text(if (isConnecting) "Connecting…" else "Connect") }
+        if (onRemove != null) OutlinedButton(onClick = {
+          if (!isSureToRemove) isSureToRemove = true
+          else if (!isConnecting) scope.launch {
+            isConnecting = true
+            onRemove()
+            onDone()
+          }
+        }) { Text(if (isSureToRemove) "Press again to remove" else "Remove") }
         error?.let { Text(it, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
       }
     }

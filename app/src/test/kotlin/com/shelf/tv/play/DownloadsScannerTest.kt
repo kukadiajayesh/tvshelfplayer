@@ -106,7 +106,7 @@ class DownloadsScannerTest {
 
   @Test fun onlyFoldersPlayOn() {
     val drive = scan("Downloads\\a.mkv", "Downloads\\b.mkv", "Downloads\\Show\\1.mkv", "Downloads\\Show\\2.mkv")!!
-    val state = LibraryState(PcConfig("pc"), listOf(drive))
+    val state = LibraryState(listOf(PcConfig("pc")), listOf(drive))
     val (loose, episode) = state.videos.first { it.path.endsWith("a.mkv") } to state.videos.first { it.path.endsWith("1.mkv") }
     assertEquals(1, state.queueFor(loose).size)
     assertEquals(2, state.queueFor(episode).size)

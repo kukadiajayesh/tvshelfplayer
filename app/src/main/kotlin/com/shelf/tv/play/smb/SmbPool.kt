@@ -1,6 +1,7 @@
 package com.shelf.tv.play.smb
 
 import com.shelf.tv.play.data.PcConfig
+import com.shelf.tv.play.data.PcShare
 import com.shelf.tv.play.data.driveLetter
 import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.mserref.NtStatus
@@ -35,6 +36,12 @@ data class RemoteEntry(
 interface RemoteFiles {
   fun shareNames(): List<String>
   fun list(share: String, path: String): List<RemoteEntry>
+}
+
+/** Lists what [files] has under the names that [PcShare] gives the shares of this PC. */
+class FilesOfPc(private val pcId: String, private val files: RemoteFiles) : RemoteFiles {
+  override fun shareNames() = files.shareNames().map { PcShare.of(pcId, it) }
+  override fun list(share: String, path: String) = files.list(PcShare.name(share), path)
 }
 
 /**

@@ -19,7 +19,7 @@ class SeriesTest {
         .map { if (path.isEmpty()) it else it.removePrefix("$path\\") }.groupBy { it.substringBefore('\\') }
         .map { (name, rest) -> RemoteEntry(name, rest.any { '\\' in it }, 1, 1) }
     }
-    return LibraryState(PcConfig("pc"), listOfNotNull(DownloadsScanner(files).scan("D")))
+    return LibraryState(listOf(PcConfig("pc")), listOfNotNull(DownloadsScanner(files).scan("D")))
   }
   private fun all(vararg paths: String) = AllInOne(state(*paths))
   private fun Series.list() = episodes.map { "S${it.season}E${it.number} ${it.video.title.quality}" }

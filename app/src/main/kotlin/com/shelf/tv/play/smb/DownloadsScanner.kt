@@ -3,6 +3,7 @@ package com.shelf.tv.play.smb
 import com.shelf.tv.play.data.Drive
 import com.shelf.tv.play.data.Folder
 import com.shelf.tv.play.data.NaturalOrder
+import com.shelf.tv.play.data.PcShare
 import com.shelf.tv.play.data.Subtitle
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.data.VideoTitle
@@ -16,10 +17,10 @@ class DownloadsScanner(private val files: RemoteFiles) {
   fun scan(share: String): Drive? {
     val path = when {
       // The Downloads folder may be shared directly instead of the whole drive.
-      isDownloads(share) -> ""
+      isDownloads(PcShare.name(share)) -> ""
       else -> files.list(share, "").firstOrNull { it.isDirectory && !it.isHiddenFolder() && isDownloads(it.name) }?.name ?: return null
     }
-    return Drive(share, scanFolder(share, path, path.ifEmpty { share }, depth = 0))
+    return Drive(share, scanFolder(share, path, path.ifEmpty { PcShare.name(share) }, depth = 0))
   }
 
   private fun scanFolder(share: String, path: String, name: String, depth: Int): Folder {

@@ -35,7 +35,7 @@ class ShelfTvPlayApp : Application() {
   val library by lazy { LibraryRepository(ConfigStore(this), SavedLibrary(filesDir.resolve("pc-library")), scope) }
   val progress by lazy { ProgressStore(this) }
   val drive by lazy { GoogleDrive(this, SavedLibrary(filesDir.resolve("drive-library")), scope) }
-  /** The PC's drives with Google Drive as one more. */
+  /** The drives of all PCs with Google Drive as one more. */
   val everything: StateFlow<LibraryState> by lazy {
     fun merge(pc: LibraryState, drive: DriveState) = pc.copy(
       drives = pc.drives + listOfNotNull(drive.drive),
@@ -49,7 +49,7 @@ class ShelfTvPlayApp : Application() {
     combine(library.state, drive.state, ::merge)
       .stateIn(scope, SharingStarted.Eagerly, merge(library.state.value, drive.state.value))
   }
-  val thumbnails by lazy { ThumbnailLoader(cacheDir.resolve("stills"), drive) { library.smb } }
+  val thumbnails by lazy { ThumbnailLoader(cacheDir.resolve("stills"), drive) { share, path -> library.open(share, path) } }
 
   val art by lazy { ArtLoader(cacheDir.resolve("art")) }
   val movies by lazy {

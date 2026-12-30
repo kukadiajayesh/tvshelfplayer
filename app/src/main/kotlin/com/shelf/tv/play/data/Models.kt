@@ -1,22 +1,37 @@
 package com.shelf.tv.play.data
 
-/** Where the videos live and how to sign in. */
+/** One PC: where the videos live and how to sign in. */
 data class PcConfig(
   val host: String = "",
   val username: String = "",
   val password: String = "",
   /** Comma-separated share names. Blank means "find every shared drive". */
   val shares: String = "",
+  /** What the viewer calls this PC. */
+  val name: String = "",
+  /** Tells the PCs apart for good, also after a change of address. Empty for the first one. */
+  val id: String = "",
 ) {
+  val label get() = name.ifBlank { host }
   val isComplete get() = host.isNotBlank()
   /** Whose library this is: another PC or account has other videos. */
-  val owner get() = "$host|$username|$shares"
+  val owner get() = (if (id.isEmpty()) "" else "$id|") + "$host|$username|$shares"
   /** Windows refuses blank passwords over the network, and repeated tries can lock the account. */
   val needsPassword get() = username.isNotBlank() && password.isEmpty()
   val shareNames get() = shares.split(',').map { it.trim().trim('\\', '/') }.filter { it.isNotEmpty() }
 
   // Keeps the password out of logs and crash reports.
-  override fun toString() = "PcConfig(host=$host, username=$username, shares=$shares)"
+  override fun toString() = "PcConfig(id=$id, host=$host, username=$username, shares=$shares)"
+}
+
+/**
+ * Shares of all PCs in one list: `H` is on the first PC, `pc2:H` on the one with the id `pc2`.
+ * A real share name cannot contain a colon.
+ */
+object PcShare {
+  fun of(pcId: String, share: String) = if (pcId.isEmpty()) share else "$pcId:$share"
+  fun pcId(share: String) = share.substringBefore(':', "")
+  fun name(share: String) = share.substringAfter(':')
 }
 
 data class Video(
@@ -36,7 +51,7 @@ data class Video(
   val realPath: String? get() = when {
     isOnGoogleDrive -> null
     driveLetter(share) != null -> "${driveLetter(share)}:\\$path"
-    else -> "$share\\$path"
+    else -> "${PcShare.name(share)}\\$path"
   }
 }
 
@@ -64,9 +79,9 @@ data class Folder(
 /** One shared drive and its Downloads folder. */
 data class Drive(val share: String, val downloads: Folder) {
   /** `D:` for shares named D or D$, otherwise the share name. */
-  val label: String = driveLetter(share)?.let { "$it:" } ?: share
+  val label: String = driveLetter(share)?.let { "$it:" } ?: PcShare.name(share)
 }
 
 /** The drive letter a share stands for, if its name is one (`D`, `d$`). */
 fun driveLetter(share: String): Char? =
-  share.removeSuffix("$").singleOrNull()?.uppercaseChar()?.takeIf { it in 'A'..'Z' }
+  PcShare.name(share).removeSuffix("$").singleOrNull()?.uppercaseChar()?.takeIf { it in 'A'..'Z' }
