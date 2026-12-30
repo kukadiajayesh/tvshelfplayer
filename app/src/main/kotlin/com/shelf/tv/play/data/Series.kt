@@ -4,7 +4,7 @@ package com.shelf.tv.play.data
 data class Episode(val season: Int, val number: Int, val video: Video)
 
 /** A show with everything found of it, whichever folders and drives that is spread over. */
-data class Series(val key: String, val name: String, val episodes: List<Episode>, val extras: List<Video>) {
+data class Series(val key: String, val name: String, val episodes: List<Episode>, val extras: List<Video>, val year: Int? = null) {
   val id get() = "$ID_PREFIX$key"
   val seasons: Map<Int, List<Episode>> by lazy { episodes.groupBy { it.season }.toSortedMap() }
   /** An episode found twice, for example in two qualities, counts once. */
@@ -36,6 +36,9 @@ data class Series(val key: String, val name: String, val episodes: List<Episode>
     private val tag = Regex("""(?:^|\s)(?:S(\d{1,2})E(\d{1,3})|(\d{1,2})x(\d{2,3}))(?!\d)""")
     private val season = Regex("""(?:^|\s)(?:S\d{1,2}|Season \d{1,2})(?!\d).*$""", RegexOption.IGNORE_CASE)
     private val year = Regex("""\s*\(?(?:19|20)\d{2}\)?$""")
+
+    /** "Ghosts 2019 S01E01" or "Ghosts S01E01 2019": it tells remakes apart. */
+    private val yearNearTag = Regex("""(?:^|\s)\(?((?:19|20)\d{2})\)?\s+(?:S\d{1,2}E|\d{1,2}x\d)|(?:E|x)\d{1,3}\s+\(?((?:19|20)\d{2})\)?(?:\s|$)""")
 
     private class Found(val show: String, val season: Int, val number: Int, val video: Video)
 
@@ -69,6 +72,8 @@ data class Series(val key: String, val name: String, val episodes: List<Episode>
           episodes = found.map { Episode(it.season, it.number, it.video) }
             .sortedWith(compareBy({ it.season }, { it.number }, { it.video.title.quality }, { it.video.id })),
           extras = extrasByShow[key].orEmpty().sortedWith(compareBy(NaturalOrder) { it.title.name }),
+          year = found.mapNotNull { f -> yearNearTag.find(f.video.title.name)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }?.toInt() }
+            .groupingBy { it }.eachCount().maxByOrNull { it.value }?.key,
         )
       }.sortedWith(compareBy(NaturalOrder) { it.name })
     }

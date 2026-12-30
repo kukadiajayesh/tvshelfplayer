@@ -2,6 +2,8 @@ package com.shelf.tv.play
 
 import android.app.Application
 import android.content.Context
+import androidx.core.content.edit
+import com.shelf.tv.play.data.AllInOne
 import com.shelf.tv.play.data.ConfigStore
 import com.shelf.tv.play.data.LibraryRepository
 import com.shelf.tv.play.data.LibraryState
@@ -11,12 +13,20 @@ import com.shelf.tv.play.data.ThumbnailLoader
 import com.shelf.tv.play.gdrive.DriveState
 import com.shelf.tv.play.gdrive.DriveStatus
 import com.shelf.tv.play.gdrive.GoogleDrive
+import com.shelf.tv.play.movies.ArtLoader
+import com.shelf.tv.play.movies.Gemini
+import com.shelf.tv.play.movies.MovieInfoRepository
+import com.shelf.tv.play.movies.Subjects
+import com.shelf.tv.play.movies.TitleStore
+import com.shelf.tv.play.movies.Tmdb
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -41,8 +51,23 @@ class ShelfTvPlayApp : Application() {
   }
   val thumbnails by lazy { ThumbnailLoader(cacheDir.resolve("stills"), drive) { library.smb } }
 
+  val art by lazy { ArtLoader(cacheDir.resolve("art")) }
+  val movies by lazy {
+    val titles = getSharedPreferences("clean-titles", MODE_PRIVATE)
+    MovieInfoRepository(
+      getSharedPreferences("movie-info", MODE_PRIVATE),
+      TitleStore({ titles.getString(it, null) }, { answers -> titles.edit { answers.forEach { (name, answer) -> putString(name, answer) } } }),
+      BuildConfig.GEMINI_KEY.takeIf { it.isNotEmpty() }?.let(::Gemini),
+      BuildConfig.TMDB_TOKEN.takeIf { it.isNotEmpty() }?.let(::Tmdb),
+    )
+  }
+
   override fun onCreate() {
     super.onCreate()
+    scope.launch {
+      // Every change of the collection may bring new films. The newest state is all that counts.
+      everything.distinctUntilChangedBy { it.drives }.collectLatest { movies.lookUp(Subjects.of(AllInOne(it))) }
+    }
     // Stills from before SoftwareFrame, some of them with green stripes.
     scope.launch(Dispatchers.IO) { cacheDir.resolve("thumbnails").deleteRecursively() }
   }

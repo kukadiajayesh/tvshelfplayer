@@ -6,13 +6,19 @@ plugins {
 // Optional connection details baked into the app, so nothing has to be typed on the TV.
 // Parsed as plain key=value lines (not java.util.Properties) so backslashes in
 // passwords and DOMAIN\user names need no escaping.
-val connection: Map<String, String> =
-  providers.fileContents(rootProject.layout.projectDirectory.file("connection.properties"))
+fun readProperties(path: String): Map<String, String> =
+  providers.fileContents(rootProject.layout.projectDirectory.file(path))
     .asText.orNull.orEmpty()
+    .removePrefix("\uFEFF")
     .lineSequence()
     .map { it.trim() }
     .filter { it.isNotEmpty() && !it.startsWith("#") && '=' in it }
     .associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }
+
+val connection: Map<String, String> = readProperties("connection.properties").let { own ->
+  // Keys may also come from a file elsewhere, such as in a synced folder. What is filled in there wins.
+  own + own["keys_file"].orEmpty().ifEmpty { null }?.let(::readProperties).orEmpty().filterValues { it.isNotEmpty() }
+}
 
 fun javaString(key: String): String =
   "\"" + connection[key].orEmpty().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
@@ -32,6 +38,8 @@ android {
     buildConfigField("String", "PC_USERNAME", javaString("username"))
     buildConfigField("String", "PC_PASSWORD", javaString("password"))
     buildConfigField("String", "PC_SHARES", javaString("shares"))
+    buildConfigField("String", "GEMINI_KEY", javaString("gemini_key"))
+    buildConfigField("String", "TMDB_TOKEN", javaString("tmdb_token"))
   }
 
   buildTypes {
@@ -86,4 +94,5 @@ dependencies {
   implementation(libs.play.services.auth) // Google Drive sign-in
 
   testImplementation(libs.junit)
+  testImplementation(libs.json) // Android's own is only a stub in unit tests
 }

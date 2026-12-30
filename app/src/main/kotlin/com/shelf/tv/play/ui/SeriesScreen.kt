@@ -3,6 +3,7 @@ package com.shelf.tv.play.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -13,6 +14,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -20,6 +22,7 @@ import com.shelf.tv.play.data.AllInOne
 import com.shelf.tv.play.data.Progress
 import com.shelf.tv.play.data.Series
 import com.shelf.tv.play.data.Video
+import com.shelf.tv.play.movies.infoKey
 
 private class Section(val title: String, val videos: List<Video>)
 
@@ -51,9 +54,17 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
     verticalArrangement = Arrangement.spacedBy(24.dp),
   ) {
     item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
-      Column {
-        Text(series.name, style = MaterialTheme.typography.headlineMedium)
-        Text(series.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      val info = LocalMovies.current[series.infoKey]
+      Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        if (info != null) Poster(info, 100)
+        Column {
+          Text(info?.title ?: series.name, style = MaterialTheme.typography.headlineMedium)
+          Text(series.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          if (info != null) {
+            InfoLine(listOfNotNull(info.year?.toString(), info.stars), Modifier.padding(top = 4.dp))
+            Text(info.description, Modifier.padding(top = 8.dp, end = 80.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+          }
+        }
       }
     }
     sections.forEach { section ->

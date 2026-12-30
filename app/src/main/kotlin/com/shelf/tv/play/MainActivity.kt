@@ -27,11 +27,14 @@ import com.shelf.tv.play.data.AllInOne
 import com.shelf.tv.play.data.Series
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.gdrive.DriveTree
+import com.shelf.tv.play.movies.infoKey
 import com.shelf.tv.play.player.PlayerActivity
 import com.shelf.tv.play.ui.ConnectionScreen
 import com.shelf.tv.play.ui.DriveScreen
 import com.shelf.tv.play.ui.FolderScreen
+import com.shelf.tv.play.ui.FilmScreen
 import com.shelf.tv.play.ui.HomeScreen
+import com.shelf.tv.play.ui.LocalMovies
 import com.shelf.tv.play.ui.SeriesScreen
 import com.shelf.tv.play.ui.ShelfTvPlayTheme
 
@@ -57,6 +60,8 @@ class MainActivity : ComponentActivity() {
 private const val HOME = "home"
 private const val CONNECTION = "connection"
 private const val DRIVE = "drive"
+/** Followed by a video id. No folder id starts like this: a share name cannot contain a colon. */
+private const val FILM = "film:"
 
 @Composable
 private fun Screens() {
@@ -80,6 +85,8 @@ private fun Screens() {
     other?.let { context.app.progress.carryOver(it.id, copy.id) }
     context.startActivity(PlayerActivity.intent(context, copy))
   }
+  val movies by context.app.movies.all.collectAsStateWithLifecycle()
+  fun openFilm(video: Video) = if (all.isFilm(video)) open(FILM + video.id) else play(video)
   BackHandler(enabled = stack.isNotEmpty()) { back() }
 
   val screen = if (state.config.isComplete) stack.lastOrNull() ?: HOME else CONNECTION
@@ -91,7 +98,7 @@ private fun Screens() {
       value = true
     }
   }
-  if (isReady) saved.SaveableStateProvider(screen) {
+  if (isReady) CompositionLocalProvider(LocalMovies provides movies) { saved.SaveableStateProvider(screen) {
     when (screen) {
       HOME -> HomeScreen(
         state = state,
@@ -100,6 +107,7 @@ private fun Screens() {
         onFolder = { open(it.id) },
         onSeries = { open(it.id) },
         onVideo = ::play,
+        onFilm = ::openFilm,
         onRefresh = {
           library.refresh()
           context.app.drive.refresh()
@@ -114,15 +122,20 @@ private fun Screens() {
         if (series != null) SeriesScreen(series, all, progress, onVideo = ::play)
         // Nothing left of it since it was opened.
         else if (!state.isScanning && !state.isDriveLoading) LaunchedEffect(Unit) { back() }
+      } else if (screen.startsWith(FILM)) {
+        val film = remember(all, screen) { (all.videos + state.videos).firstOrNull { FILM + it.id == screen } }
+        val info = film?.let { movies[it.infoKey] }
+        if (film != null) FilmScreen(film, info, all, progress, onVideo = ::play)
+        else if (!state.isScanning && !state.isDriveLoading) LaunchedEffect(Unit) { back() }
       } else {
         val folder = remember(state.drives, screen) { state.folder(screen) }
         if (folder != null) {
-          FolderScreen(folder, all, progress, onFolder = { open(it.id) }, onVideo = ::play)
+          FolderScreen(folder, all, progress, onFolder = { open(it.id) }, onVideo = ::openFilm)
         } else if (!(if (screen.startsWith(DriveTree.SHARE)) state.isDriveLoading else state.isScanning)) {
           // Deleted since it was opened.
           LaunchedEffect(Unit) { back() }
         }
       }
     }
-  }
+  } }
 }

@@ -51,6 +51,11 @@ class AllInOne(private val state: LibraryState) {
   /** The copy to play: the PC's, unless the PC could not be reached. */
   fun playable(video: Video): Video = copyOf(video)?.takeIf { !isPcReachable && !video.isOnGoogleDrive } ?: video
 
+  /** Whether [video] stands for itself, and so has a page of its own, unlike an episode or a lesson in a folder. */
+  fun isFilm(video: Video) = video.id !in episodes && (video.id in loose || video.title.isSpecific)
+  private val episodes by lazy { series.flatMap { it.videos }.map { it.id }.toSet() }
+  private val loose by lazy { looseVideos.map { it.id }.toSet() }
+
   fun source(video: Video) = when {
     copyOf(video) != null -> "PC + Drive"
     video.isOnGoogleDrive -> "Drive"

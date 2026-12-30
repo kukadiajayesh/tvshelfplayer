@@ -32,6 +32,12 @@ data class Video(
 ) {
   val id get() = "$share\\$path"
   val directory get() = path.substringBeforeLast('\\', "")
+  /** Where the file is, as Windows writes it: `H:\Downloads\Film\film.mkv`. Null on Google Drive, which has no paths. */
+  val realPath: String? get() = when {
+    isOnGoogleDrive -> null
+    driveLetter(share) != null -> "${driveLetter(share)}:\\$path"
+    else -> "$share\\$path"
+  }
 }
 
 data class Subtitle(val path: String, val label: String)

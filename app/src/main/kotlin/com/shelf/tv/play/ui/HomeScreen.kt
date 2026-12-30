@@ -52,6 +52,8 @@ fun HomeScreen(
   onFolder: (Folder) -> Unit,
   onSeries: (Series) -> Unit,
   onVideo: (Video) -> Unit,
+  /** For a video that was picked from a list rather than to go on with. */
+  onFilm: (Video) -> Unit,
   onRefresh: () -> Unit,
   onConnection: () -> Unit,
   onDrive: () -> Unit,
@@ -68,6 +70,7 @@ fun HomeScreen(
   val recent = remember(all) { if (all.videos.size > 10) all.videos.sortedByDescending { it.modifiedMillis }.take(15) else emptyList() }
   // Folders first, then the films that are not in one.
   val rows = remember(all) { (all.folders + all.looseVideos).chunked(COLUMNS) }
+  val hasMovieInfo = LocalMovies.current.isNotEmpty()
   val slider = remember(all.featured) { SliderState(all.featured) }
   val focus = rememberFocusMemory(
     "slider".takeIf { all.featured.isNotEmpty() } ?: started.firstOrNull()?.let { "continue|${it.id}" } ?: recent.firstOrNull()?.let { "recent|${it.id}" }
@@ -75,13 +78,13 @@ fun HomeScreen(
   )
 
   @Composable
-  fun Card(video: Video, key: String, modifier: Modifier) =
-    VideoCard(video, all.progress(video, progress), { onVideo(video) }, modifier.remembered(focus, key), all.source(video))
+  fun Card(video: Video, key: String, modifier: Modifier, onClick: (Video) -> Unit = onFilm) =
+    VideoCard(video, all.progress(video, progress), { onClick(video) }, modifier.remembered(focus, key), all.source(video))
 
   LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = EdgeV), verticalArrangement = Arrangement.spacedBy(20.dp)) {
     item(key = "header") { Header(state, onRefresh, onConnection, onDrive) }
     if (all.featured.isNotEmpty()) item(key = "slider") {
-      MovieSlider(slider, { all.progress(it, progress) }, all::source, onVideo, Modifier.padding(horizontal = EdgeH).remembered(focus, "slider"))
+      MovieSlider(slider, { all.progress(it, progress) }, all::source, onFilm, Modifier.padding(horizontal = EdgeH).remembered(focus, "slider"))
     }
     listOf(Triple("continue", "Continue watching", started), Triple("recent", "Recently added", recent)).forEach { (key, title, videos) ->
       if (videos.isNotEmpty()) item(key = key) {
@@ -92,7 +95,7 @@ fun HomeScreen(
             contentPadding = PaddingValues(horizontal = EdgeH, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
           ) {
-            items(videos, key = { it.id }) { Card(it, "$key|${it.id}", Modifier.width(196.dp)) }
+            items(videos, key = { it.id }) { Card(it, "$key|${it.id}", Modifier.width(196.dp), if (key == "continue") onVideo else onFilm) }
           }
         }
       }
@@ -124,6 +127,15 @@ fun HomeScreen(
         }
         repeat(COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
       }
+    }
+    // TMDB asks for this wherever its data is used.
+    if (hasMovieInfo) item(key = "credits") {
+      Text(
+        "Descriptions, pictures and ratings: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.",
+        Modifier.padding(horizontal = EdgeH),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
   }
 }

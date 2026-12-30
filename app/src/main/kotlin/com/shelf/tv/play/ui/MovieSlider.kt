@@ -53,6 +53,9 @@ import androidx.tv.material3.Text
 import com.shelf.tv.play.app
 import com.shelf.tv.play.data.Progress
 import com.shelf.tv.play.data.Video
+import com.shelf.tv.play.movies.ArtSize
+import com.shelf.tv.play.movies.MovieInfo
+import com.shelf.tv.play.movies.infoKey
 import kotlinx.coroutines.delay
 
 private const val MAX_SLIDES = 5
@@ -61,11 +64,17 @@ private const val SLIDE_MS = 7_000L
 /** Which films the slider shows. Kept outside the list, so scrolling away and back changes nothing. */
 class SliderState(private val films: List<Video>) {
   private val pictures = mutableStateMapOf<String, Bitmap>()
+  /** The films whose picture came from TMDB, with its address there. */
+  private val art = mutableMapOf<String, String>()
   private var currentId by mutableStateOf<String?>(null)
 
   /** Only films with a picture, because a slide is mostly picture. Until the first is ready, one without. */
   val slides: List<Video> get() = films.filter { it.id in pictures }.take(MAX_SLIDES).ifEmpty { films.take(1) }
   val index: Int get() = slides.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
+
+  /** The addresses of TMDB's pictures for these films, as far as known. */
+  fun backdrops(movies: Map<String, MovieInfo>): Map<String, String> =
+    films.mapNotNull { film -> movies[film.infoKey]?.backdrop?.let { film.id to it } }.toMap()
 
   fun picture(video: Video): Bitmap? = pictures[video.id]
 
@@ -74,15 +83,23 @@ class SliderState(private val films: List<Video>) {
     if (slides.isNotEmpty()) currentId = slides[(index + by).mod(slides.size)].id
   }
 
-  suspend fun loadPictures(load: suspend (Video) -> Bitmap?) {
+  /** Fills the slides, and replaces a still once TMDB's picture is known. */
+  suspend fun loadPictures(backdrop: (Video) -> String?, loadArt: suspend (String) -> Bitmap?, loadStill: suspend (Video) -> Bitmap?) {
+    var filled = 0
     for (film in films) {
-      if (pictures.size >= MAX_SLIDES) return
-      if (film.id !in pictures) load(film)?.let { pictures[film.id] = it }
+      if (filled >= MAX_SLIDES) return
+      val path = backdrop(film)
+      if (path != null && art[film.id] != path) loadArt(path)?.let {
+        pictures[film.id] = it
+        art[film.id] = path
+      }
+      if (film.id !in pictures) loadStill(film)?.let { pictures[film.id] = it }
+      if (film.id in pictures) filled++
     }
   }
 }
 
-/** The newest films, one at a time. Left and right change the film, OK plays it. */
+/** The newest films, one at a time. Left and right change the film, OK opens it. */
 @Composable
 fun MovieSlider(
   state: SliderState,
@@ -94,11 +111,16 @@ fun MovieSlider(
   val slides = state.slides
   val index = state.index
   val film = slides.getOrNull(index) ?: return
-  val thumbnails = LocalContext.current.app.thumbnails
+  val app = LocalContext.current.app
+  val movies = LocalMovies.current
   val lifecycle = LocalLifecycleOwner.current.lifecycle
-  LaunchedEffect(state, lifecycle) {
+  // Not all movies: during the first lookup those change every second, and loading would never get far.
+  val backdrops = state.backdrops(movies)
+  LaunchedEffect(state, backdrops, lifecycle) {
     // Like the cards: nothing is fetched while a video plays.
-    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { state.loadPictures(thumbnails::loadLarge) }
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      state.loadPictures({ backdrops[it.id] }, { app.art.load(it, ArtSize.SLIDE) }, app.thumbnails::loadLarge)
+    }
   }
   LaunchedEffect(film.id, slides.size, lifecycle) {
     // Starts over after every change, so a film chosen with the remote stays its full time.
@@ -111,11 +133,13 @@ fun MovieSlider(
   val shape = RoundedCornerShape(14.dp)
   val panel = MaterialTheme.colorScheme.surfaceVariant
   val left = progress(film)?.takeIf { it.isResumable }?.let { formatTime(it.durationMs - it.positionMs) }
-  val action = if (left != null) "Resume · $left left" else "Play"
-  val details = "${source(film)} · ${film.details}"
+  val action = if (left != null) "Resume · $left left" else "Details"
+  fun title(video: Video) = movies[video.infoKey]?.displayTitle ?: video.title.name
+  fun details(video: Video) = listOfNotNull(movies[video.infoKey]?.stars, source(video), video.details).joinToString(" · ")
+  val description = movies[film.infoKey]?.description.orEmpty()
   Card(
     onClick = { onVideo(film) },
-    modifier = modifier.fillMaxWidth().height(230.dp)
+    modifier = modifier.fillMaxWidth().height(250.dp)
       .onPreviewKeyEvent { event ->
         val step = when (event.key) {
           Key.DirectionLeft -> -1
@@ -125,7 +149,7 @@ fun MovieSlider(
         if (step != 0 && event.type == KeyEventType.KeyDown) state.move(step)
         step != 0
       }
-      .semantics { contentDescription = "${film.title.name}, $details, $action, film ${index + 1} of ${slides.size}" },
+      .semantics { contentDescription = "${title(film)}, ${details(film)}, $action, film ${index + 1} of ${slides.size}. $description" },
     shape = CardDefaults.shape(shape),
     colors = CardDefaults.colors(containerColor = panel),
     scale = CardDefaults.scale(focusedScale = 1.01f),
@@ -136,16 +160,20 @@ fun MovieSlider(
         Box(Modifier.fillMaxSize()) {
           Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.66f)) {
             state.picture(shown)?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to panel, 0.45f to Color.Transparent)))
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to panel, 0.2f to panel.copy(alpha = 0.85f), 0.6f to Color.Transparent)))
           }
-          Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(0.46f).padding(start = 28.dp)) {
-            Text(shown.title.name, style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("${source(shown)} · ${shown.details}", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          val hasDescription = movies[shown.infoKey]?.description?.isNotEmpty() == true
+          Column(Modifier.align(if (hasDescription) Alignment.TopStart else Alignment.CenterStart).fillMaxWidth(0.5f).padding(start = 28.dp, top = if (hasDescription) 24.dp else 0.dp, end = 12.dp)) {
+            Text(title(shown), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(details(shown), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            movies[shown.infoKey]?.description?.takeIf { it.isNotEmpty() }?.let {
+              Text(it, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
           }
         }
       }
       Text(
-        "▶  $action",
+        if (left != null) "▶  $action" else action,
         Modifier.align(Alignment.BottomStart).padding(start = 28.dp, bottom = 22.dp)
           .background(MaterialTheme.colorScheme.primary, CircleShape).padding(horizontal = 16.dp, vertical = 6.dp),
         style = MaterialTheme.typography.labelLarge,

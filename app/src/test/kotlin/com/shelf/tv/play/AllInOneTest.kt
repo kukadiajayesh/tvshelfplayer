@@ -101,6 +101,21 @@ class AllInOneTest {
     assertEquals(listOf("Lesson 1"), featured(videos.takeLast(1)).map { it.title.name })
   }
 
+  @Test fun showsWhereAFileIs() {
+    fun path(share: String) = Video(share, "Downloads\\Film\\film.mkv", VideoTitle("Film", null), 1, 0).realPath
+    assertEquals("H:\\Downloads\\Film\\film.mkv", path("h$"))
+    assertEquals("Media\\Downloads\\Film\\film.mkv", path("Media"))
+    assertEquals(null, path(DriveTree.SHARE))
+  }
+
+  @Test fun givesFilmsAPageButNotEpisodesAndLessons() {
+    val lesson = Video("H", "Downloads\\Course\\1.mp4", VideoTitle.parse("1.mp4"), 1, 0)
+    val course = Folder("H", "Downloads\\Course", "Course", emptyList(), listOf(lesson, lesson.copy(path = "Downloads\\Course\\Film (2020).mkv", title = VideoTitle.parse("Film (2020).mkv"))))
+    val loose = listOf("Show.S01E01.mkv", "Clip.mp4").map { Video("H", "Downloads\\$it", VideoTitle.parse(it), 1, 0) }
+    val all = AllInOne(LibraryState(PcConfig("pc"), listOf(Drive("H", Folder("H", "Downloads", "Downloads", listOf(course), loose)))))
+    assertEquals(setOf("Film (2020)", "Clip"), all.videos.filter(all::isFilm).map { it.title.name }.toSet())
+  }
+
   @Test fun fallsBackToDriveWhenThePcIsGone() {
     val files = tree(file("Film.2020.1080p.mkv", size = 9))
     val pc = pc("Film.2020.1080p.mkv" to 10L)

@@ -8,3 +8,12 @@ username=
 password=
 # Optional. Comma-separated share names. Leave empty to find every shared drive automatically.
 shares=
+
+# Optional. Clean titles from Gemini: https://aistudio.google.com/apikey (restrict the key to the Gemini API).
+gemini_key=
+# Optional. Descriptions, pictures and ratings from TMDB: the "API Read Access Token" at
+# https://www.themoviedb.org/settings/api. Both keys end up inside the app, so do not share its APK.
+tmdb_token=
+
+# Optional. Another file with any of these lines, for example in a synced folder.
+keys_file=

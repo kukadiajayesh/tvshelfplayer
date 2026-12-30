@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,6 +43,9 @@ import com.shelf.tv.play.data.Folder
 import com.shelf.tv.play.data.Progress
 import com.shelf.tv.play.data.Series
 import com.shelf.tv.play.data.Video
+import com.shelf.tv.play.movies.ArtSize
+import com.shelf.tv.play.movies.MovieInfo
+import com.shelf.tv.play.movies.infoKey
 
 @Composable
 fun VideoCard(video: Video, progress: Progress?, onClick: () -> Unit, modifier: Modifier = Modifier, source: String? = null) {
@@ -51,13 +55,15 @@ fun VideoCard(video: Video, progress: Progress?, onClick: () -> Unit, modifier: 
     progress.isResumable -> "${formatTime(progress.durationMs - progress.positionMs)} left"
     else -> null
   }
-  MediaCard(video.title.name, listOfNotNull(source, status, video.details).joinToString(" · "), onClick, modifier) {
-    val still = rememberStill(video)
+  val info = LocalMovies.current[video.infoKey]
+  val title = info?.displayTitle ?: video.title.name
+  MediaCard(title, listOfNotNull(info?.stars, source, status, video.details).joinToString(" · "), onClick, modifier) {
+    val still = rememberPicture(video, info?.backdrop)
     if (still != null) {
       Image(still.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     } else {
       Text(
-        video.title.name,
+        title,
         Modifier.align(Alignment.Center).padding(16.dp),
         style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -80,14 +86,15 @@ fun FolderCard(folder: Folder, onClick: () -> Unit, modifier: Modifier = Modifie
 
 @Composable
 fun SeriesCard(series: Series, onClick: () -> Unit, modifier: Modifier = Modifier) {
-  StackCard(series.name, series.summary, series.episodes.first().video, onClick, modifier)
+  val info = LocalMovies.current[series.infoKey]
+  StackCard(info?.title ?: series.name, listOfNotNull(info?.stars, series.summary).joinToString(" · "), series.episodes.first().video, onClick, modifier, info?.backdrop)
 }
 
 /** Stands for several videos: the still of one, with the sheet of a second card behind it. */
 @Composable
-private fun StackCard(title: String, details: String, cover: Video, onClick: () -> Unit, modifier: Modifier) {
+private fun StackCard(title: String, details: String, cover: Video, onClick: () -> Unit, modifier: Modifier, backdrop: String? = null) {
   MediaCard(title, details, onClick, modifier) {
-    val still = rememberStill(cover)
+    val still = rememberPicture(cover, backdrop)
     val sheet = RoundedCornerShape(6.dp)
     Box(Modifier.fillMaxSize().padding(start = 28.dp, end = 28.dp, top = 10.dp).background(Color(0xFF4A565E), sheet))
     Box(Modifier.fillMaxSize().padding(start = 14.dp, end = 14.dp, top = 18.dp).background(Color(0xFF35414A), sheet)) {
@@ -125,16 +132,38 @@ private fun MediaCard(
   }
 }
 
+/** By [com.shelf.tv.play.movies.infoKey]. */
+val LocalMovies = compositionLocalOf<Map<String, MovieInfo>> { emptyMap() }
+
+/** TMDB's picture if there is one, otherwise a still from the video. */
 @Composable
-private fun rememberStill(video: Video): Bitmap? {
-  val loader = LocalContext.current.app.thumbnails
+private fun rememberPicture(video: Video, backdrop: String?): Bitmap? {
+  val app = LocalContext.current.app
   val lifecycle = LocalLifecycleOwner.current.lifecycle
-  var still by remember(video) { mutableStateOf(loader.cached(video)) }
-  LaunchedEffect(video, lifecycle) {
-    // Stops asking for stills while a video plays, so playback gets the whole network.
+  var picture by remember(video, backdrop) { mutableStateOf(backdrop?.let { app.art.cached(it, ArtSize.CARD) } ?: app.thumbnails.cached(video)) }
+  LaunchedEffect(video, backdrop, lifecycle) {
+    // Stops asking for pictures while a video plays, so playback gets the whole network.
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-      if (still == null) still = loader.load(video)
+      val art = backdrop?.let { app.art.load(it, ArtSize.CARD) }
+      if (art != null) picture = art else if (picture == null) picture = app.thumbnails.load(video)
     }
   }
+  return picture
+}
+
+/** A still from the video in the size of the screen. */
+@Composable
+fun rememberLargeStill(video: Video): Bitmap? {
+  val thumbnails = LocalContext.current.app.thumbnails
+  var still by remember(video) { mutableStateOf(thumbnails.cached(video)) }
+  LaunchedEffect(video) { thumbnails.loadLarge(video)?.let { still = it } }
   return still
+}
+
+@Composable
+fun rememberArt(path: String, size: ArtSize): Bitmap? {
+  val art = LocalContext.current.app.art
+  var picture by remember(path, size) { mutableStateOf(art.cached(path, size)) }
+  LaunchedEffect(path, size) { if (picture == null) picture = art.load(path, size) }
+  return picture
 }

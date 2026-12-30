@@ -51,6 +51,8 @@ class ThumbnailLoader(private val folder: File, private val drive: GoogleDrive, 
     BitmapFactory.decodeFile(file.path)?.let { return@withContext it }
     gate.withPermit {
       if (synchronized(unreadable) { key in unreadable }) return@withPermit null
+      // Another request may have made it while this one waited.
+      BitmapFactory.decodeFile(file.path)?.let { return@withPermit it }
       val frame = frame(video, key, LARGE_WIDTH) ?: return@withPermit null
       // Taking a still is slow, so make the card's one from it too.
       val small = folder.resolve("$key.jpg")
