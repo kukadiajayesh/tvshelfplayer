@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.PCVideos" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.ShelfTvPlay" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
         <item name="android:colorBackground">@color/background</item>
         <item name="android:windowFullscreen">true</item>
     </style>
-    <style name="Theme.PCVideos.Player">
+    <style name="Theme.ShelfTvPlay.Player">
         <item name="android:windowBackground">@android:color/black</item>
     </style>
 </resources>

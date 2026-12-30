@@ -1,0 +1,66 @@
+package com.shelf.tv.play.data
+
+import com.shelf.tv.play.gdrive.DriveTree
+
+val Video.isOnGoogleDrive get() = share == DriveTree.SHARE
+val Folder.isOnGoogleDrive get() = share == DriveTree.SHARE
+
+/** The PC and Google Drive as one collection. A video found in both is shown once. */
+class AllInOne(state: LibraryState) {
+  private val isPcReachable = state.isPcReachable
+  private val copies: Map<String, Video>
+  /** Every video once; the PC's copy stands for both. */
+  val videos: List<Video>
+  /** What is at the top of every source, folders first. */
+  val folders: List<Folder>
+  val looseVideos: List<Video>
+
+  init {
+    val (drive, pc) = state.videos.partition { it.isOnGoogleDrive }
+    val pairs = pair(pc, drive)
+    copies = (pairs.map { (p, d) -> p.id to d } + pairs.map { (p, d) -> d.id to p }).toMap()
+    val repeated = pairs.map { it.second.id }.toSet()
+    videos = state.videos.filter { it.id !in repeated }
+    folders = state.drives.flatMap { it.downloads.folders }
+      .filterNot { folder -> folder.isOnGoogleDrive && folder.allVideos().all { it.id in repeated } }
+      .sortedWith(compareBy(NaturalOrder) { it.name })
+    looseVideos = state.drives.flatMap { it.downloads.videos }
+      .filter { it.id !in repeated }
+      .sortedWith(compareBy(NaturalOrder) { it.title.name })
+  }
+
+  fun copyOf(video: Video): Video? = copies[video.id]
+
+  /** The copy to play: the PC's, unless the PC could not be reached. */
+  fun playable(video: Video): Video = copyOf(video)?.takeIf { !isPcReachable && !video.isOnGoogleDrive } ?: video
+
+  fun source(video: Video) = when {
+    copyOf(video) != null -> "PC + Drive"
+    video.isOnGoogleDrive -> "Drive"
+    else -> "PC"
+  }
+
+  /** The most recent of the copies' progress, so either one continues where the other stopped. */
+  fun progress(video: Video, all: Map<String, Progress>): Progress? =
+    listOfNotNull(all[video.id], copyOf(video)?.let { all[it.id] }).maxByOrNull { it.updatedAt }
+
+  /** Matches each video at most once. When it is not clear which belong together, all of them stay visible. */
+  private fun pair(pc: List<Video>, drive: List<Video>): List<Pair<Video, Video>> {
+    val pairs = mutableListOf<Pair<Video, Video>>()
+    fun match(isCandidate: (Video) -> Boolean, key: (Video) -> Any) {
+      val used = pairs.flatMap { (p, d) -> listOf(p.id, d.id) }.toSet()
+      fun group(videos: List<Video>) = videos.filter { it.id !in used && isCandidate(it) }.groupBy(key)
+      val onDrive = group(drive)
+      group(pc).forEach { (k, p) ->
+        val d = onDrive[k].orEmpty()
+        if (p.size == 1 && d.size == 1 && isSimilarSize(p[0], d[0])) pairs += p[0] to d[0]
+      }
+    }
+    match({ true }) { it.title.name.lowercase() to it.sizeBytes }
+    match({ it.title.isSpecific }) { it.title.name.lowercase() to it.title.quality }
+    return pairs
+  }
+
+  /** A trailer has the film's name too, but never nearly its size. */
+  private fun isSimilarSize(a: Video, b: Video) = maxOf(a.sizeBytes, b.sizeBytes) <= minOf(a.sizeBytes, b.sizeBytes) * 4
+}

@@ -18,11 +18,11 @@ fun javaString(key: String): String =
   "\"" + connection[key].orEmpty().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
-  namespace = "com.harvi.pcvideos"
+  namespace = "com.shelf.tv.play"
   compileSdk = 36
 
   defaultConfig {
-    applicationId = "com.harvi.pcvideos"
+    applicationId = "com.shelf.tv.play"
     minSdk = 26
     targetSdk = 36
     versionCode = 1
@@ -82,6 +82,8 @@ dependencies {
   implementation(libs.smbj)
   implementation(libs.smbj.rpc)
   implementation(libs.slf4j.nop)
+
+  implementation(libs.play.services.auth) // Google Drive sign-in
 
   testImplementation(libs.junit)
 }

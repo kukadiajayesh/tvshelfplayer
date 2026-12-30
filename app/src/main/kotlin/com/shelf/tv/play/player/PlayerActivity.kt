@@ -1,0 +1,319 @@
+package com.shelf.tv.play.player
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
+import androidx.annotation.OptIn
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.isVisible
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
+import androidx.media3.ui.PlayerView
+import com.shelf.tv.play.app
+import com.shelf.tv.play.data.AllInOne
+import com.shelf.tv.play.data.Video
+import com.shelf.tv.play.data.isOnGoogleDrive
+import com.shelf.tv.play.gdrive.DriveTree
+import com.shelf.tv.play.gdrive.GoogleDrive
+import com.shelf.tv.play.ui.formatTime
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@OptIn(UnstableApi::class)
+class PlayerActivity : ComponentActivity() {
+  private lateinit var playerView: PlayerView
+  private lateinit var titleView: TextView
+  private lateinit var messageView: TextView
+  private var player: ExoPlayer? = null
+  private var session: MediaSession? = null
+  private var queue: List<Video> = emptyList()
+  private var currentId = ""
+  private var saver: Job? = null
+  private var messageTimer: Job? = null
+  private var hasError = false
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    currentId = savedInstanceState?.getString(EXTRA_VIDEO) ?: intent.getStringExtra(EXTRA_VIDEO).orEmpty()
+    val library = app.everything.value
+    val video = library.videos.firstOrNull { it.id == currentId }
+    // The list is gone if Android restarted the app in the background; Home will load it again.
+    if (video == null) return finish()
+    queue = library.queueFor(video)
+
+    buildViews()
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    WindowInsetsControllerCompat(window, playerView).run {
+      systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+      hide(WindowInsetsCompat.Type.systemBars())
+    }
+    onBackPressedDispatcher.addCallback(this) {
+      if (playerView.isControllerFullyVisible && !hasError) playerView.hideController() else finish()
+    }
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putString(EXTRA_VIDEO, currentId)
+  }
+
+  override fun onStart() {
+    super.onStart()
+    if (queue.isNotEmpty()) startPlayer()
+  }
+
+  override fun onStop() {
+    super.onStop()
+    saveProgress()
+    saver?.cancel()
+    session?.release()
+    session = null
+    playerView.player = null
+    player?.release()
+    player = null
+  }
+
+  private fun startPlayer() {
+    val renderers = DefaultRenderersFactory(this)
+      // The TV's own decoders first, then FFmpeg for the audio formats it lacks (often DTS, AC3, TrueHD).
+      .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+      .setEnableDecoderFallback(true)
+    val movieAudio = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
+    val player = ExoPlayer.Builder(this, renderers)
+      .setMediaSourceFactory(DefaultMediaSourceFactory(VideoDataSource.Factory({ app.library.smb }, app.drive)))
+      .setAudioAttributes(movieAudio, /* handleAudioFocus = */ true)
+      .setHandleAudioBecomingNoisy(true)
+      .setSeekBackIncrementMs(SEEK_MS)
+      .setSeekForwardIncrementMs(SEEK_MS)
+      .build()
+    this.player = player
+    session = MediaSession.Builder(this, player).build()
+    player.addListener(Events(player))
+    playerView.player = player
+
+    val resumeAt = app.progress[currentId]?.takeIf { it.isResumable }?.positionMs
+    player.setMediaItems(queue.map(::mediaItem), queue.indexOfFirst { it.id == currentId }.coerceAtLeast(0), resumeAt ?: 0)
+    player.prepare()
+    player.play()
+    if (resumeAt != null) showMessage("Resumed at ${formatTime(resumeAt)}. Press ⏮ to start over.", RESUME_MESSAGE_MS)
+
+    saver = lifecycleScope.launch {
+      while (true) {
+        delay(5_000)
+        if (player.isPlaying) saveProgress()
+      }
+    }
+  }
+
+  private fun mediaItem(video: Video): MediaItem = MediaItem.Builder()
+    .setMediaId(video.id)
+    .setUri(VideoDataSource.uri(video, video.path))
+    .setMediaMetadata(MediaMetadata.Builder().setTitle(video.title.name).build())
+    .setSubtitleConfigurations(video.subtitles.map { subtitle ->
+      MediaItem.SubtitleConfiguration.Builder(VideoDataSource.uri(video, subtitle.path))
+        .setMimeType(
+          when (subtitle.path.substringAfterLast('.').lowercase()) {
+            "srt" -> MimeTypes.APPLICATION_SUBRIP
+            "vtt" -> MimeTypes.TEXT_VTT
+            else -> MimeTypes.TEXT_SSA
+          }
+        )
+        .setLabel(subtitle.label)
+        .build()
+    })
+    .build()
+
+  private fun saveProgress() {
+    val player = player ?: return
+    // After an error or at the very start the position means nothing.
+    if (player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_BUFFERING) return
+    val id = player.currentMediaItem?.mediaId ?: return
+    app.progress.save(id, player.currentPosition, player.duration)
+  }
+
+  private inner class Events(private val player: ExoPlayer) : Player.Listener {
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+      currentId = mediaItem?.mediaId ?: return
+      titleView.text = mediaItem.mediaMetadata.title
+    }
+
+    override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+      if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) old.mediaItem?.let { markWatched(it, old.positionMs) }
+    }
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+      if (!isPlaying) saveProgress()
+    }
+
+    override fun onPlaybackStateChanged(playbackState: Int) {
+      if (playbackState == Player.STATE_READY && hasError) {
+        hasError = false
+        hideMessage()
+      }
+      if (playbackState == Player.STATE_ENDED) {
+        player.currentMediaItem?.let { markWatched(it, player.duration) }
+        finish()
+      }
+    }
+
+    override fun onTracksChanged(tracks: Tracks) {
+      val unsupported = listOf(C.TRACK_TYPE_VIDEO to "picture", C.TRACK_TYPE_AUDIO to "sound")
+        .filter { (type, _) -> tracks.containsType(type) && !tracks.isTypeSupported(type, true) }
+        .map { it.second }
+      if (unsupported.isNotEmpty()) showMessage("This TV can't play this video's ${unsupported.joinToString(" or ")} format.", 8_000)
+    }
+
+    override fun onPlayerError(error: PlaybackException) {
+      hasError = true
+      playerView.hideController()
+      val isConnection = error.errorCode in 2000..2999
+      val needsSignIn = generateSequence<Throwable>(error) { it.cause }.take(20).any { it is GoogleDrive.SignInNeeded }
+      val video = queue.firstOrNull { it.id == currentId }
+      val hasDriveCopy = isConnection && video?.isOnGoogleDrive == false && AllInOne(app.everything.value).copyOf(video) != null
+      if (hasDriveCopy) app.library.markUnreachable()
+      showMessage(
+        if (hasDriveCopy) "The PC is not answering. Press Back and choose this video again to play it from Google Drive."
+        else if (needsSignIn) "Google Drive needs you to sign in again. Press Back to do that."
+        else if (isConnection) "Lost the connection to ${if (currentId.startsWith(DriveTree.SHARE)) "Google Drive" else "the PC"}. Press OK to try again."
+        else "This TV can't play this file. It may be damaged, still downloading, or in an unsupported format.",
+        durationMs = null,
+      )
+    }
+
+    private fun markWatched(item: MediaItem, endMs: Long) = app.progress.save(item.mediaId, endMs, endMs)
+  }
+
+  /** Left and right skip straight away; the on-screen controls only take over once they are visible. */
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    val player = player ?: return super.dispatchKeyEvent(event)
+    val isDown = event.action == KeyEvent.ACTION_DOWN
+    val isOk = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+    if (hasError) {
+      if (event.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
+      if (isOk && isDown && event.repeatCount == 0) {
+        showMessage("Trying again…", durationMs = null)
+        player.prepare()
+        player.play()
+      }
+      return true
+    }
+    if (!playerView.isControllerFullyVisible) {
+      val direction = when (event.keyCode) {
+        KeyEvent.KEYCODE_DPAD_LEFT -> -1
+        KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+        else -> 0
+      }
+      if (direction != 0) {
+        if (isDown) skip(player, direction, event.repeatCount)
+        return true
+      }
+      if (isOk) {
+        if (isDown && event.repeatCount == 0) {
+          if (player.playWhenReady) player.pause() else player.play()
+          playerView.showController()
+        }
+        return true
+      }
+    }
+    return super.dispatchKeyEvent(event)
+  }
+
+  private fun skip(player: ExoPlayer, direction: Int, repeatCount: Int) {
+    val duration = player.duration
+    if (duration == C.TIME_UNSET || !player.isCurrentMediaItemSeekable) return
+    // Holding the button covers a whole film without taking minutes.
+    val step = if (repeatCount > 10) SEEK_MS * 3 else SEEK_MS
+    val target = (player.currentPosition + direction * step).coerceIn(0, (duration - 1_000).coerceAtLeast(0))
+    player.seekTo(target)
+    showMessage("${formatTime(target)} / ${formatTime(duration)}", 1_200)
+  }
+
+  private fun showMessage(text: String, durationMs: Long?) {
+    messageTimer?.cancel()
+    messageView.text = text
+    messageView.isVisible = true
+    if (durationMs != null) messageTimer = lifecycleScope.launch {
+      delay(durationMs)
+      messageView.isVisible = false
+    }
+  }
+
+  private fun hideMessage() {
+    messageTimer?.cancel()
+    messageView.isVisible = false
+  }
+
+  private fun buildViews() {
+    fun dp(value: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+    playerView = PlayerView(this).apply {
+      keepScreenOn = true
+      setShowSubtitleButton(true)
+      setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+      controllerShowTimeoutMs = 4_000
+      controllerAutoShow = false
+      setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { titleView.visibility = it })
+    }
+    titleView = TextView(this).apply {
+      setTextColor(Color.WHITE)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+      setShadowLayer(8f, 0f, 1f, Color.BLACK)
+      visibility = View.GONE
+    }
+    messageView = TextView(this).apply {
+      setTextColor(Color.WHITE)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+      gravity = Gravity.CENTER
+      maxWidth = dp(560)
+      setPadding(dp(20), dp(12), dp(20), dp(12))
+      background = GradientDrawable().apply {
+        setColor(0xE614181B.toInt())
+        cornerRadius = dp(12).toFloat()
+      }
+      visibility = View.GONE
+      accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    val root = FrameLayout(this).apply {
+      setBackgroundColor(Color.BLACK)
+      addView(playerView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+      addView(titleView, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(48), dp(32), dp(48), 0) })
+      addView(messageView, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(80) })
+    }
+    setContentView(root)
+  }
+
+  companion object {
+    private const val EXTRA_VIDEO = "video"
+    private const val SEEK_MS = 10_000L
+    private const val RESUME_MESSAGE_MS = 5_000L
+
+    fun intent(context: Context, video: Video): Intent =
+      Intent(context, PlayerActivity::class.java).putExtra(EXTRA_VIDEO, video.id)
+  }
+}

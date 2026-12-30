@@ -13,6 +13,7 @@ smbj = "0.14.0"
 smbjRpc = "0.12.13"
 slf4j = "2.0.20"
 coroutines = "1.10.2"
+playServicesAuth = "21.5.1"
 junit = "4.13.2"
 
 [libraries]
@@ -32,6 +33,7 @@ smbj = { module = "com.hierynomus:smbj", version.ref = "smbj" }
 smbj-rpc = { module = "com.rapid7.client:dcerpc", version.ref = "smbjRpc" }
 slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+play-services-auth = { module = "com.google.android.gms:play-services-auth", version.ref = "playServicesAuth" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]
