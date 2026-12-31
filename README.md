@@ -1,0 +1,114 @@
+# TvShelfPlayer
+
+An Android app that plays the videos on your Windows PCs and in Google Drive, on a TV, tablet or phone. It reads them over the network with Windows file sharing, so nothing has to be installed on the PC.
+
+| Home | Series |
+|---|---|
+| <img src="https://github.com/user-attachments/assets/f233a0f5-a66f-4819-a1fb-e615bab6a4c7" alt="Home on a phone, with a featured film" width="240"> | <img src="https://github.com/user-attachments/assets/4cf23c6a-327e-4b7e-b2ff-f4920f562a65" alt="A series with its episodes" width="240"> |
+
+<img src="https://github.com/user-attachments/assets/61beaa5a-da7a-414b-a9e5-5de599540f59" alt="Home with the phone on its side" width="720">
+
+## What it does
+
+- **Finds your videos** in the Downloads folder of every shared drive, on one or several PCs, and in Google Drive. A video that is on a PC and in Google Drive shows up once.
+- **Sorts them** into films, series with seasons, and folders. Copies of the same film share one page.
+- **Shows descriptions, pictures and ratings** from TMDB, if you add a key.
+- **Remembers where you stopped,** and which subtitles and sound you chose.
+- **Searches** all of it, also by voice where the device can listen.
+- **Deletes** videos and folders on a PC, after asking.
+- **Plays in other apps** such as VLC, if you prefer.
+
+### The player
+
+<img src="https://github.com/user-attachments/assets/8812fdba-b31b-4137-8cd1-0aae1992a64a" alt="The player with its controls open" width="720">
+
+- Subtitles from the video or from a file beside it, and a choice of sound.
+- Picture size: fit, crop, or zoom up to 300%. On a phone you can pinch.
+- Decoder: automatic, hardware or software. The button shows which one is in use.
+- Announces the next episode and counts down to it.
+
+| Picture size | Decoder |
+|---|---|
+| <img src="https://github.com/user-attachments/assets/c5451126-7330-49f2-81c0-ba06a5011809" alt="The menu for the size of the picture" width="420"> | <img src="https://github.com/user-attachments/assets/209e1e24-e355-49cc-80de-7e5b36b1a8b0" alt="The menu for the decoder, with the one in use" width="420"> |
+
+## Set up the PC
+
+1. Share the drive that has your Downloads folder: right-click it, then **Properties > Sharing > Advanced Sharing**.
+2. Make sure your Windows account may open the share. To delete videos from the app, also tick **Change** under **Permissions**.
+3. Turn on file sharing for your network, and keep the PC awake while you watch.
+4. Note the PC's IP address, such as `192.168.1.20`. Many TVs cannot look up a PC by its name.
+
+The app only looks in a folder called Downloads. Hidden folders and the rest of the drive are never read.
+
+## Build and install
+
+You need JDK 17 and the Android SDK, platform 36. The app runs on Android 8 and later.
+
+```bash
+./gradlew :app:assembleRelease
+```
+
+The app is then at `app/build/outputs/apk/release/app-release.apk`. To install it on a TV, turn on developer options and network debugging there, and use its address:
+
+```bash
+adb connect 192.168.1.50:5555
+```
+
+```bash
+adb -s 192.168.1.50:5555 install -r app/build/outputs/apk/release/app-release.apk
+```
+
+Then open **Settings > Add a PC** in the app and enter the address and your Windows account. The password is stored encrypted on the device.
+
+Use the release build for watching. Debug builds are noticeably slower on a TV.
+
+### Optional: build in your settings
+
+Copy `connection.properties.example` to `connection.properties` and fill in what you need. Git ignores that file.
+
+| Line | What it is for |
+|---|---|
+| `host`, `username`, `password` | The PC, so that nothing has to be typed on the TV |
+| `shares` | Only these shares, separated by commas. Empty finds every shared drive |
+| `tmdb_token` | Descriptions, pictures and ratings from [TMDB](https://www.themoviedb.org/settings/api) |
+| `gemini_key` | Tidier titles from unclear file names, with [Gemini](https://aistudio.google.com/apikey) |
+| `keys_file` | Another file with any of these lines |
+
+> [!WARNING]
+> Everything in this file ends up inside the app. Do not give that APK to anybody else.
+
+### Optional: Google Drive
+
+Signing in needs a Google Cloud project of your own, with the Drive API turned on and an Android OAuth client for the package `com.tv.shelf.player` and the fingerprint of your signing key. The app asks for read-only access.
+
+## Good to know
+
+- **Deleting is permanent.** Files on a PC do not go to the recycle bin. The app never deletes anything outside Downloads, and nothing in Google Drive.
+- **Frosted glass** needs Android 12. Devices that advise against it, as many TVs do, get solid panels. **Settings > Frosted glass** turns it on anyway.
+- **The software decoder** is slow. Use it for videos with wrong colors or a broken picture.
+- The release build is signed with the debug key. Replace it before publishing the app.
+
+## Development
+
+Kotlin and Jetpack Compose, with Media3 for playing and smbj for Windows file sharing.
+
+| Folder in `app/src/main/kotlin/com/tv/shelf/player` | What is in it |
+|---|---|
+| `ui` | All screens, for TV, tablet and phone |
+| `player` | The player, and playing in other apps |
+| `data` | The library, films and series, progress, settings |
+| `smb` | Reading and deleting files on a PC |
+| `gdrive` | Google Drive |
+| `movies` | TMDB, Gemini and search |
+
+Run the tests:
+
+```bash
+./gradlew :app:testDebugUnitTest
+```
+
+Two of them talk to a real file server, and are skipped unless `SMB_TEST_HOST`, `SMB_TEST_USER` and `SMB_TEST_PASSWORD` are set.
+
+## Credits
+
+Descriptions, pictures and ratings come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.
