@@ -1,7 +1,9 @@
 package com.tv.shelf.player
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import androidx.core.content.edit
 import com.tv.shelf.player.data.AllInOne
 import com.tv.shelf.player.data.ConfigStore
@@ -20,6 +22,8 @@ import com.tv.shelf.player.movies.Subjects
 import com.tv.shelf.player.movies.TitleStore
 import com.tv.shelf.player.movies.Tmdb
 import com.tv.shelf.player.player.OtherPlayers
+import com.tv.shelf.player.torrent.Torrents
+import com.tv.shelf.player.torrent.WatchLater
 import com.tv.shelf.player.ui.LookChoice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +58,12 @@ class TvShelfPlayerApp : Application() {
   val thumbnails by lazy { ThumbnailLoader(cacheDir.resolve("stills"), drive) { share, path -> library.open(share, path) } }
 
   val look by lazy { LookChoice(getSharedPreferences("looks", MODE_PRIVATE)) }
-  val otherPlayers by lazy { OtherPlayers(this, { share, path -> library.open(share, path) }, drive) }
+  val watchLater by lazy { WatchLater(this, scope) }
+  val torrents by lazy { Torrents(this, scope, watchLater) }
+  /** How many of the app's screens are in front: Home, the player, or both for a moment. */
+  private var visible = 0
+
+  val otherPlayers by lazy { OtherPlayers(this, { share, path -> library.open(share, path) }, drive, torrents) }
   /** Whether the viewer sees the collection now, and not a player or another app. */
   @Volatile var isInFront = false
 
@@ -73,6 +82,15 @@ class TvShelfPlayerApp : Application() {
     super.onCreate()
     // Before anything is drawn, whichever screen Android opens first.
     look
+    registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+      override fun onActivityStarted(activity: Activity) { if (visible++ == 0) torrents.pause(false) }
+      override fun onActivityStopped(activity: Activity) { if (--visible == 0) torrents.pause(true) }
+      override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+      override fun onActivityResumed(activity: Activity) {}
+      override fun onActivityPaused(activity: Activity) {}
+      override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+      override fun onActivityDestroyed(activity: Activity) {}
+    })
     scope.launch {
       // Every change of the collection may bring new films. The newest state is all that counts.
       everything.distinctUntilChangedBy { it.drives }.collectLatest { movies.lookUp(Subjects.of(AllInOne(it))) }

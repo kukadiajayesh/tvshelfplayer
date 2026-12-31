@@ -4,9 +4,11 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -29,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.tv.shelf.player.data.AllInOne
 import com.tv.shelf.player.data.PcConfig
 import com.tv.shelf.player.data.Series
@@ -38,13 +41,15 @@ import com.tv.shelf.player.movies.Films
 import com.tv.shelf.player.movies.infoKey
 import com.tv.shelf.player.player.OtherPlayer
 import com.tv.shelf.player.player.PlayerActivity
+import com.tv.shelf.player.torrent.TorrentSource
+import com.tv.shelf.player.torrent.readUpTo
 import com.tv.shelf.player.ui.APP_NAME
 import com.tv.shelf.player.ui.Ambience
 import com.tv.shelf.player.ui.ConnectionScreen
 import com.tv.shelf.player.ui.DeleteDialog
 import com.tv.shelf.player.ui.DriveScreen
-import com.tv.shelf.player.ui.FolderScreen
 import com.tv.shelf.player.ui.FilmScreen
+import com.tv.shelf.player.ui.FolderScreen
 import com.tv.shelf.player.ui.HomeActions
 import com.tv.shelf.player.ui.HomeScreen
 import com.tv.shelf.player.ui.LocalAmbience
@@ -58,15 +63,22 @@ import com.tv.shelf.player.ui.SearchScreen
 import com.tv.shelf.player.ui.SeriesScreen
 import com.tv.shelf.player.ui.SettingsScreen
 import com.tv.shelf.player.ui.ToDelete
+import com.tv.shelf.player.ui.TorrentScreen
 import com.tv.shelf.player.ui.TvShelfPlayerTheme
 import com.tv.shelf.player.ui.currentLayout
 import com.tv.shelf.player.ui.isTv
+import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     // Opened from another place than the last time, Android puts a second one on top of the player that is still open.
     if (!isTaskRoot && intent.action == Intent.ACTION_MAIN) return finish()
+    // Only once, and not again after the device was turned.
+    if (savedInstanceState == null) offerTorrent(intent)
     val isTv = isTv
     if (!isTv) enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
     setContent {
@@ -75,6 +87,34 @@ class MainActivity : ComponentActivity() {
           Box(Modifier.fillMaxSize()) { Screens() }
         }
       }
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    offerTorrent(intent)
+  }
+
+  /** Another app may hand over a link or a file. It is only shown, and nothing happens before the viewer agrees. */
+  private fun offerTorrent(intent: Intent) {
+    val address = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW } ?: return
+    if (address.scheme != "content") {
+      TorrentSource.ofLink(address.toString())?.let { app.torrents.offered.value = it }
+      return
+    }
+    lifecycleScope.launch(Dispatchers.IO) {
+      val source = try {
+        val name = contentResolver.query(address, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        val bytes = contentResolver.openInputStream(address)?.use { it.readUpTo(TorrentSource.MAX_FILE + 1) }
+        if (bytes == null || bytes.size > TorrentSource.MAX_FILE) null else TorrentSource.ofFile(name ?: "Torrent", bytes)
+      } catch (e: IOException) {
+        null
+      } catch (e: RuntimeException) {
+        // It comes from the other app, which may do anything.
+        null
+      }
+      if (source != null) app.torrents.offered.value = source
+      else withContext(Dispatchers.Main) { Toast.makeText(this@MainActivity, "The torrent file could not be read.", Toast.LENGTH_LONG).show() }
     }
   }
 
@@ -99,6 +139,7 @@ private const val NEW_PC = "new-pc"
 private const val PC = "pc-settings:"
 private const val DRIVE = "drive"
 private const val PLAYER = "player"
+private const val TORRENT = "torrent"
 /** Followed by the id of the video to play. */
 private const val PLAY_WITH = "play-with:"
 /** Followed by a video id. No folder id starts like this: a share name cannot contain a colon. */
@@ -156,6 +197,8 @@ private fun Screens() {
   val films = remember(all, movies) { Films(all, movies) }
   fun openFilm(video: Video) = if (all.isFilm(video)) open(FILM + video.id) else play(video)
   BackHandler(enabled = stack.isNotEmpty()) { back() }
+  val offered by context.app.torrents.offered.collectAsStateWithLifecycle()
+  LaunchedEffect(offered) { if (offered != null && TORRENT !in stack) open(TORRENT) }
 
   var toDelete by remember { mutableStateOf<ToDelete?>(null) }
   toDelete?.let { DeleteDialog(it) { toDelete = null } }
@@ -186,6 +229,7 @@ private fun Screens() {
           onSettings = { open(SETTINGS) },
           onAddPc = { open(NEW_PC) },
           onDrive = { open(DRIVE) },
+          onTorrent = { open(TORRENT) },
         ),
       )
       SEARCH -> SearchScreen(state, all, films, progress, onSeries = { open(it.id) }, onFolder = { open(it.id) }, onVideo = ::openFilm)
@@ -194,6 +238,7 @@ private fun Screens() {
         SettingsScreen(state, drive, onPc = { open(PC + it.id) }, onAdd = { open(NEW_PC) }, onDrive = { open(DRIVE) }, player = usualPlayer?.label ?: APP_NAME, onPlayer = { open(PLAYER) })
       }
       NEW_PC -> ConnectionScreen(PcConfig(), { library.connect(it, isNew = true) }, onRemove = null, onDone = ::back)
+      TORRENT -> TorrentScreen(progress) { context.startActivity(PlayerActivity.intent(context, it)) }
       DRIVE -> DriveScreen(context.app.drive, onDone = ::back)
       PLAYER -> PlayersScreen("Video player", "Movies, episodes and clips open in the one you choose.", players, usualPlayer) {
         otherPlayers.preferred = it?.packageName

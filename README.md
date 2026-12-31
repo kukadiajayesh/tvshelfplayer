@@ -16,6 +16,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 - **Remembers where you stopped,** and which subtitles and sound you chose.
 - **Searches** all of it, also by voice where the device can listen.
 - **Deletes** videos and folders on a PC, after asking.
+- **Plays torrents** while they are still downloading, from a magnet link or a `.torrent` file, or keeps them on a list to watch later.
 - **Plays in other apps** such as VLC, if you prefer.
 
 ### The player
@@ -84,13 +85,14 @@ Signing in needs a Google Cloud project of your own, with the Drive API turned o
 ## Good to know
 
 - **Deleting is permanent.** Files on a PC do not go to the recycle bin. The app never deletes anything outside Downloads, and nothing in Google Drive.
+- **Torrents** are also shared with others while you watch, and they can see the address of your network. The video is deleted from the device when you leave the page. It needs as much free space as the video is large. On a TV the easiest way is to put the `.torrent` file in the Downloads folder of a PC. Only open what you are allowed to watch.
 - **Frosted glass** needs Android 12. Devices that advise against it, as many TVs do, get solid panels. **Settings > Frosted glass** turns it on anyway.
 - **The software decoder** is slow. Use it for videos with wrong colors or a broken picture.
 - The release build is signed with the debug key. Replace it before publishing the app.
 
 ## Development
 
-Kotlin and Jetpack Compose, with Media3 for playing and smbj for Windows file sharing.
+Kotlin and Jetpack Compose, with Media3 for playing, smbj for Windows file sharing and libtorrent4j for torrents.
 
 | Folder in `app/src/main/kotlin/com/tv/shelf/player` | What is in it |
 |---|---|
@@ -100,6 +102,7 @@ Kotlin and Jetpack Compose, with Media3 for playing and smbj for Windows file sh
 | `smb` | Reading and deleting files on a PC |
 | `gdrive` | Google Drive |
 | `movies` | TMDB, Gemini and search |
+| `torrent` | Downloading and reading torrents |
 
 Run the tests:
 

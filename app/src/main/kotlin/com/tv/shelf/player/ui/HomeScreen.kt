@@ -53,6 +53,7 @@ class HomeActions(
   val onSettings: () -> Unit,
   val onAddPc: () -> Unit,
   val onDrive: () -> Unit,
+  val onTorrent: () -> Unit,
 )
 
 /** What Home shows, on a screen of any shape. */

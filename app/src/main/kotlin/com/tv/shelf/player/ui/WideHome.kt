@@ -202,6 +202,7 @@ fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState, railW
     Tab("Series", null, section == "series", Icons.Series) { jump("series", series) }.takeIf { home.all.series.isNotEmpty() },
     Tab("Movies", null, section == "all", Icons.Film) { jump("all", movies) },
     Tab("Search", Icons.Search, false, Icons.Search, actions.onSearch),
+    Tab("Torrent", Icons.Torrent, false, Icons.Torrent, actions.onTorrent),
     Tab("Settings", Icons.Settings, false, Icons.Settings, actions.onSettings),
   )
 
@@ -461,7 +462,7 @@ private fun Rail(tabs: List<Tab>, modifier: Modifier, self: FocusRequester, onBa
       .focusGroup()
       // For a low screen or large letters.
       .verticalScroll(rememberScrollState()),
-    Arrangement.spacedBy(if (layout.isLow) 8.dp else 16.dp, Alignment.CenterVertically), Alignment.End,
+    Arrangement.spacedBy(if (layout.isLow) 10.dp else 16.dp, Alignment.CenterVertically), Alignment.End,
   ) {
     tabs.forEach { tab ->
       val events = remember { MutableInteractionSource() }
@@ -469,7 +470,10 @@ private fun Rail(tabs: List<Tab>, modifier: Modifier, self: FocusRequester, onBa
       val isPressed by events.collectIsPressedAsState()
       val change = animateFloatAsState(if (isFocused || isPressed) 1f else 0f, bouncing(), label = "shape")
       Column(
-        Modifier.width(60.dp).then(if (tab.isCurrent) Modifier.focusRequester(current) else Modifier).clickable(events, indication = null, role = Role.Tab, onClick = tab.onClick).semantics { selected = tab.isCurrent },
+        Modifier.width(60.dp).then(if (tab.isCurrent) Modifier.focusRequester(current) else Modifier).clickable(events, indication = null, role = Role.Tab, onClick = tab.onClick).semantics {
+          selected = tab.isCurrent
+          if (layout.isLow) contentDescription = tab.name
+        },
         Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
       ) {
         val color = if (isFocused) Lit else if (tab.isCurrent) Warm.Chosen else Color.Transparent
@@ -480,7 +484,8 @@ private fun Rail(tabs: List<Tab>, modifier: Modifier, self: FocusRequester, onBa
           }.drawBehind { drawPath(Path().apply { addRoundRect(morphed(CircleShape, 12.dp, change.value)) }, color) },
           contentAlignment = Alignment.Center,
         ) { Icon(tab.sign, null, Modifier.size(22.dp), tint = if (isFocused) OnLit else Ink) }
-        Text(tab.name, style = Type.Tab, color = if (isFocused || tab.isCurrent) Ink else Quiet, maxLines = 1)
+        // On a phone on its side there is only room for the signs.
+        if (!layout.isLow) Text(tab.name, style = Type.Tab, color = if (isFocused || tab.isCurrent) Ink else Quiet, maxLines = 1)
       }
     }
   }

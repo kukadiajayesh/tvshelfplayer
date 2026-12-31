@@ -59,9 +59,12 @@ import com.tv.shelf.player.gdrive.DriveTree
 import com.tv.shelf.player.gdrive.GoogleDrive
 import com.tv.shelf.player.movies.Films
 import com.tv.shelf.player.movies.infoKey
+import com.tv.shelf.player.torrent.TorrentException
+import com.tv.shelf.player.torrent.isTorrent
 import com.tv.shelf.player.ui.LocalLayout
 import com.tv.shelf.player.ui.TvShelfPlayerTheme
 import com.tv.shelf.player.ui.currentLayout
+import com.tv.shelf.player.ui.formatSize
 import com.tv.shelf.player.ui.formatTime
 import com.tv.shelf.player.ui.isTv
 import com.tv.shelf.player.ui.nameAndYear
@@ -102,13 +105,14 @@ class PlayerActivity : ComponentActivity() {
     currentId = savedInstanceState?.getString(EXTRA_VIDEO) ?: intent.getStringExtra(EXTRA_VIDEO).orEmpty()
     isFromStart = savedInstanceState == null && intent.getBooleanExtra(EXTRA_FROM_START, false)
     val library = app.everything.value
-    val video = library.videos.firstOrNull { it.id == currentId }
+    val fromTorrent = app.torrents.queueWith(currentId)
+    val video = fromTorrent.firstOrNull { it.id == currentId } ?: library.videos.firstOrNull { it.id == currentId }
     // The list is gone if Android restarted the app in the background; Home will load it again.
     if (video == null) return finish()
     all = AllInOne(library)
     val films = Films(all, app.movies.all.value)
     // In a folder with several copies of a film, the next one is no news to somebody who has just seen it.
-    queue = films.oneEach(all.queueFor(video).filter { it.id == video.id || films.key(it) != films.key(video) })
+    queue = fromTorrent.ifEmpty { null } ?: films.oneEach(all.queueFor(video).filter { it.id == video.id || films.key(it) != films.key(video) })
 
     // Films are wide. Tablets are big enough to leave it to the viewer.
     if (!isTv && resources.configuration.smallestScreenWidthDp < 600) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -167,7 +171,7 @@ class PlayerActivity : ComponentActivity() {
     this.renderers = renderers
     val movieAudio = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
     val player = ExoPlayer.Builder(this, renderers)
-      .setMediaSourceFactory(DefaultMediaSourceFactory(VideoDataSource.Factory(app.library::open, app.drive)))
+      .setMediaSourceFactory(DefaultMediaSourceFactory(VideoDataSource.Factory(app.library::open, app.drive, app.torrents)))
       .setAudioAttributes(movieAudio, /* handleAudioFocus = */ true)
       .setHandleAudioBecomingNoisy(true)
       .setSeekBackIncrementMs(SEEK_MS)
@@ -194,7 +198,23 @@ class PlayerActivity : ComponentActivity() {
         if (player.isPlaying) saveProgress()
       }
     }
-    watcher = lifecycleScope.launch { watch(player, renderers) }
+    watcher = lifecycleScope.launch {
+      if (queue.first().isTorrent) launch { tellSpeed(player) }
+      watch(player, renderers)
+    }
+  }
+
+  /** Says how the download is going whenever the video has to wait for it. */
+  private suspend fun tellSpeed(player: ExoPlayer) {
+    while (true) {
+      delay(1_000)
+      if (player.playbackState != Player.STATE_BUFFERING || hasError || over.skippingTo != null) continue
+      val speed = app.torrents.speed()
+      // That may have taken a while.
+      if (player.playbackState != Player.STATE_BUFFERING || hasError) continue
+      val others = if (speed.peers == 1) "1 other" else "${speed.peers} others"
+      showMessage(if (speed.peers == 0) "Looking for others who have this video…" else "Downloading from $others, ${formatSize(speed.bytesPerSecond.toLong())} per second", 1_600)
+    }
   }
 
   /** Gets a video going again that stands still for no good reason, see [StuckWatch]. */
@@ -338,6 +358,7 @@ class PlayerActivity : ComponentActivity() {
       showMessage(
         if (hasDriveCopy) "The PC is not answering. Press Back and choose this video again to play it from Google Drive."
         else if (needsSignIn) "Google Drive needs you to sign in again. Press Back to do that."
+        else if (video?.isTorrent == true && isConnection) generateSequence<Throwable>(error) { it.cause }.take(20).firstOrNull { it is TorrentException }?.message ?: "The download has stopped. Press Back and open the torrent again."
         else if (isConnection) "Lost the connection to ${if (currentId.startsWith(DriveTree.SHARE)) "Google Drive" else "the PC"}. ${if (isTv) "Press OK" else "Tap"} to try again."
         else "This device can't play this file. It may be damaged, still downloading, or in an unsupported format.",
         durationMs = null,

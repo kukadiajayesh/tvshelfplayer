@@ -12,12 +12,13 @@ import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
+import com.hierynomus.smbj.share.File
 import com.tv.shelf.player.data.Progress
 import com.tv.shelf.player.data.ProgressStore
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.gdrive.GoogleDrive
+import com.tv.shelf.player.torrent.Torrents
 import com.tv.shelf.player.ui.isTv
-import com.hierynomus.smbj.share.File
 import java.io.IOException
 
 /** Another app that can play videos. The [note] is for the viewer, about what it cannot do. */
@@ -25,9 +26,9 @@ data class OtherPlayer(val packageName: String, val activity: String, val label:
 
 /** Lets apps such as VLC and MX Player play the videos, and learns from them how far the viewer got. */
 @OptIn(UnstableApi::class)
-class OtherPlayers(private val context: Context, openFile: (share: String, path: String) -> File, drive: GoogleDrive) {
+class OtherPlayers(private val context: Context, openFile: (share: String, path: String) -> File, drive: GoogleDrive, torrents: Torrents) {
   private val prefs = context.getSharedPreferences("player", Context.MODE_PRIVATE)
-  private val sources = VideoDataSource.Factory(openFile, drive)
+  private val sources = VideoDataSource.Factory(openFile, drive, torrents)
   val streams = StreamServer { file, position -> SourceFile(sources.createDataSource(), file, position) }
 
   /** The package of the player for everything, or null for the built-in one. It may have been removed since. */

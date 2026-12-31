@@ -99,6 +99,9 @@ fun NarrowHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
             Text(news.text, Modifier.weight(1f), style = Type.Note, color = if (news.isProblem) Alarm else Quiet)
             if (news.isBusy) Waiting(dot = 6.dp) else RoundButton(Icons.Refresh, "Look for new videos", actions.onRefresh, size = 44.dp)
           }
+          Row(Modifier.padding(start = EdgeH, end = EdgeH, top = 12.dp), Arrangement.spacedBy(10.dp)) {
+            PillButton("Torrent", actions.onTorrent, icon = Icons.Torrent, height = 44.dp)
+          }
         }
       }
       val width = Modifier.width(layout.cardWidth)

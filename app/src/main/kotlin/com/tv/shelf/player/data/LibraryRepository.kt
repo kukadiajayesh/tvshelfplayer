@@ -1,18 +1,22 @@
 package com.tv.shelf.player.data
 
 import android.os.SystemClock
-import com.tv.shelf.player.smb.Doomed
-import com.tv.shelf.player.smb.DownloadsScanner
-import com.tv.shelf.player.smb.Eraser
-import com.tv.shelf.player.smb.NotDeletable
-import com.tv.shelf.player.smb.PartlyDeleted
-import com.tv.shelf.player.smb.FilesOfPc
-import com.tv.shelf.player.smb.SmbPool
-import com.tv.shelf.player.smb.apiStatus
-import com.tv.shelf.player.smb.causes
 import com.hierynomus.mserref.NtStatus
 import com.hierynomus.smbj.share.File
 import com.rapid7.client.dcerpc.RPCException
+import com.tv.shelf.player.smb.Doomed
+import com.tv.shelf.player.smb.DownloadsScanner
+import com.tv.shelf.player.smb.Eraser
+import com.tv.shelf.player.smb.FilesOfPc
+import com.tv.shelf.player.smb.NotDeletable
+import com.tv.shelf.player.smb.PartlyDeleted
+import com.tv.shelf.player.smb.SmbPool
+import com.tv.shelf.player.smb.apiStatus
+import com.tv.shelf.player.smb.asIOException
+import com.tv.shelf.player.smb.causes
+import com.tv.shelf.player.smb.rethrowIfInterrupted
+import com.tv.shelf.player.torrent.FoundTorrent
+import com.tv.shelf.player.torrent.FoundTorrents
 import java.io.IOException
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
@@ -34,6 +38,7 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Why something was not deleted. After a partial one some of it is gone. */
 class DeleteProblem(val text: String, val isPartial: Boolean)
@@ -81,6 +86,45 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
   fun open(share: String, path: String): File {
     val pool = pools[PcShare.pcId(share)] ?: throw IOException("This PC was removed")
     return pool.open(PcShare.name(share), path)
+  }
+
+  /** The torrent files right in the Downloads folders of the PCs, the newest first. */
+  suspend fun torrentFiles(): FoundTorrents = coroutineScope {
+    val state = mutableState.value
+    val answers = state.drives.map { drive ->
+      async {
+        val pool = pools[PcShare.pcId(drive.share)] ?: return@async null
+        // Not as a part of this: the drives of a PC that is off wait for each other, and nobody can interrupt that.
+        val answer = scope.async(Dispatchers.IO) { runCatching { pool.list(PcShare.name(drive.share), drive.downloads.path) }.getOrNull() }
+        val entries = withTimeoutOrNull(ANSWER_MS) { answer.await() } ?: return@async null
+        entries.filter { !it.isDirectory && it.name.endsWith(".torrent", ignoreCase = true) }
+          .map { FoundTorrent(it.name.dropLast(8), drive.share, if (drive.downloads.path.isEmpty()) it.name else "${drive.downloads.path}\\${it.name}", it.modifiedMillis) }
+      }
+    }.awaitAll()
+    val silent = state.drives.filterIndexed { index, _ -> answers[index] == null }.map { PcShare.pcId(it.share) }.toSet()
+    FoundTorrents(answers.filterNotNull().flatten().sortedByDescending { it.modifiedMillis }, state.pcs.filter { it.id in silent }.map { it.label })
+  }
+
+  /** All of a small file. */
+  suspend fun read(share: String, path: String, most: Int): ByteArray = runInterruptible(Dispatchers.IO) {
+    try {
+      open(share, path).use { file ->
+        val size = file.fileInformation.standardInformation.endOfFile
+        if (size > most) throw IOException("$path is too large")
+        val bytes = ByteArray(size.toInt())
+        var at = 0
+        while (at < bytes.size) {
+          val count = file.read(bytes, at.toLong(), at, bytes.size - at)
+          if (count <= 0) throw IOException("$path ended early")
+          at += count
+        }
+        bytes
+      }
+    } catch (e: Exception) {
+      // The library has exceptions of its own for a lost connection.
+      e.rethrowIfInterrupted()
+      throw e.asIOException()
+    }
   }
 
   /** Scans when nothing has been loaded yet or the list is old, and otherwise only what failed. Cheap to call often. */
@@ -318,6 +362,8 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
 
   private companion object {
     const val STALE_MS = 5 * 60_000L
+    /** How long the viewer waits for a PC with nothing else to look at. */
+    const val ANSWER_MS = 10_000L
     val BAD_LOGIN = setOf(
       NtStatus.STATUS_LOGON_FAILURE,
       NtStatus.STATUS_PASSWORD_EXPIRED,

@@ -92,6 +92,11 @@ dependencies {
 
   implementation(libs.play.services.auth) // Google Drive sign-in
 
+  // Torrents. The engine itself is native code, here for the processors of TVs and phones.
+  implementation(libs.libtorrent4j)
+  implementation(libs.libtorrent4j.arm)
+  implementation(libs.libtorrent4j.arm64)
+
   testImplementation(libs.junit)
   testImplementation(libs.json) // Android's own is only a stub in unit tests
 }
