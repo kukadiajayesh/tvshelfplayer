@@ -9,21 +9,22 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LiquidTest {
-  private fun rim(width: Float, height: Float, corner: Float) = Rect(0f, 0f, width, height).let { place ->
-    dropOf(Outline.Rounded(RoundRect(place, CornerRadius(corner))), place.size, widestRim = 36f)!!.also { assertEquals(List(4) { corner }, it.corners) }.rim
+  private fun unit(width: Float, height: Float, corner: Float) = Rect(0f, 0f, width, height).let { place ->
+    dropOf(Outline.Rounded(RoundRect(place, CornerRadius(corner))), place.size, tallest = 176f)!!.also { assertEquals(List(4) { corner }, it.corners) }.unit
   }
 
-  @Test fun curvesOnlyTheEdge() {
-    assertEquals(36f, rim(600f, 400f, corner = 52f))
-    // Further in than the corners are round, there would be a crease.
-    assertEquals(28f, rim(600f, 400f, corner = 28f))
-    // From both sides of a thin one it meets in the middle.
-    assertEquals(20f, rim(200f, 40f, corner = 20f))
+  @Test fun measuresARimByTheSizeOfTheGlass() {
+    // 120 units are the height of a control.
+    assertEquals(1f, unit(400f, 120f, corner = 60f))
+    assertEquals(1f, unit(120f, 400f, corner = 60f))
+    // Beyond that the rim does not grow with a panel.
+    assertEquals(176f / 120, unit(600f, 400f, corner = 52f))
+    assertEquals(176f / 120, unit(6000f, 4000f, corner = 52f))
   }
 
-  @Test fun neverHasNoEdgeAtAll() {
+  @Test fun copesWithNothingAtAll() {
+    assertEquals(1f / 120, unit(0f, 0f, corner = 0f))
     val place = Rect(0f, 0f, 600f, 400f)
-    assertEquals(1f, dropOf(Outline.Rectangle(place), place.size, widestRim = 36f)!!.rim)
-    assertEquals(1f, rim(0f, 0f, corner = 0f))
+    assertEquals(List(4) { 0f }, dropOf(Outline.Rectangle(place), place.size, tallest = 176f)!!.corners)
   }
 }

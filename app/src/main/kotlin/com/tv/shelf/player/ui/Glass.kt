@@ -39,7 +39,6 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -48,17 +47,17 @@ import java.util.function.Consumer
 import kotlin.math.roundToInt
 
 /**
- * What a panel is made of: glass with a [tint], or a [solid] color where the device cannot do that. In Material it is a [warm] one.
- * Liquid glass is tinted less, with [clear], and blurs only as much as [haze]. More of both where there is more to read.
+ * What a panel is made of: frosted glass with a [tint], or a [solid] color where the device cannot do that. In Material it is a [warm] one.
+ * Liquid glass is described in Liquid.kt.
  */
-enum class Panel(val tint: Color, val solid: Color, val warm: Color, val clear: Color, val haze: Dp) {
-  Bar(Color(0x9E262830), Color(0xFF24262E), Warm.High, Color(0x5C262830), 5.dp),
-  List(Color(0x99242830), Color(0xFF20232A), Warm.Low, Color(0x80242830), 12.dp),
-  Button(Color(0xB83A3C46), Color(0xFF3A3C46), Warm.High, Color(0x5C3A3C46), 5.dp),
-  Card(Color(0xA82C2F38), Color(0xFF2A2D35), Warm.Raised, Color(0x702C2F38), 8.dp),
-  Menu(Color(0xBD282B34), Color(0xFF2A2D36), Warm.High, Color(0x8C282B34), 12.dp),
+enum class Panel(val tint: Color, val solid: Color, val warm: Color) {
+  Bar(Color(0x9E262830), Color(0xFF24262E), Warm.High),
+  List(Color(0x99242830), Color(0xFF20232A), Warm.Low),
+  Button(Color(0xB83A3C46), Color(0xFF3A3C46), Warm.High),
+  Card(Color(0xA82C2F38), Color(0xFF2A2D35), Warm.Raised),
+  Menu(Color(0xBD282B34), Color(0xFF2A2D36), Warm.High),
   /** A film cannot be blurred, so hardly anything of it may show through. */
-  OverFilm(Color(0xF0282B34), Color(0xFF2A2D36), Color(0xF03A342B), Color(0x8C282B34), 12.dp);
+  OverFilm(Color(0xF0282B34), Color(0xFF2A2D36), Color(0xF03A342B));
 
   /** For what is not made of glass anyway. */
   val fill get() = if (Look.isMaterial) warm else solid
@@ -134,12 +133,11 @@ fun Modifier.panel(panel: Panel, shape: Shape): Modifier {
   return then(track).drawWithCache {
     val outline = shape.createOutline(size, layoutDirection, this)
     val path = Path().apply { addOutline(outline) }
-    val light = Brush.verticalGradient(*if (isLiquid) LIQUID_EDGE else FROSTED_EDGE)
     val edge = Stroke(1.dp.toPx())
-    val drop = if (isLiquid && (behind != null || film != null)) dropOf(outline, size, WIDEST_RIM.toPx()) else null
-    val lens = if (Build.VERSION.SDK_INT >= 33 && drop != null) liquid(panel, drop, size, isSoft = behind == null) else null
+    val lens = if (Build.VERSION.SDK_INT >= 33 && isLiquid && (behind != null || film != null)) liquid(panel, outline, size, isSoft = behind == null) else null
     val effect = lens ?: if (behind == null) null else BlurEffect(BLUR.toPx(), BLUR.toPx(), TileMode.Clamp)
-    // The lens has made it vivid and tinted it already.
+    val light = Brush.verticalGradient(*if (lens != null) LENS_EDGE else if (isLiquid) LIQUID_EDGE else FROSTED_EDGE)
+    // The lens has a tone of its own.
     val tint = if (lens != null) Color.Transparent else if (film != null && panel == Panel.OverFilm) Panel.Menu.tint else panel.tint
     onDrawBehind {
       val still = film?.value
@@ -174,5 +172,7 @@ private val BLUR = 24.dp
 
 /** On frosted glass only the upper edge catches the light. */
 private val FROSTED_EDGE = arrayOf(0f to Color.White.copy(alpha = 0.22f), 0.35f to Color.White.copy(alpha = 0.05f), 1f to Color.Transparent)
-/** Through liquid glass it goes on, and the lower edge catches some of it too. */
+/** The lens draws most of the light itself. */
+private val LENS_EDGE = arrayOf(0f to Color.White.copy(alpha = 0.24f), 0.3f to Color.White.copy(alpha = 0.07f), 1f to Color.White.copy(alpha = 0.07f))
+/** Liquid glass with nothing behind it to bend. The lower edge catches some light too. */
 private val LIQUID_EDGE = arrayOf(0f to Color.White.copy(alpha = 0.5f), 0.4f to Color.White.copy(alpha = 0.1f), 0.7f to Color.White.copy(alpha = 0.08f), 1f to Color.White.copy(alpha = 0.3f))

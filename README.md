@@ -89,7 +89,7 @@ For Google Photos, also turn on the **Google Photos Picker API** in the same pro
 
 - **Deleting is permanent.** Files on a PC do not go to the recycle bin. The app never deletes anything outside Downloads, and nothing in Google Drive.
 - **Torrents** are also shared with others while you watch, and they can see the address of your network. The video is deleted from the device when you leave the page. It needs as much free space as the video is large. On a TV the easiest way is to put the `.torrent` file in the Downloads folder of a PC. Only open what you are allowed to watch.
-- **Glass** comes in two kinds, in **Settings > Kind of glass**: frosted, which blurs what is behind a panel, and liquid, which is clearer and bends it along the edges. Frosted glass needs Android 12, liquid glass Android 13. Devices that advise against it, as many TVs do, get solid panels. **Settings > Glass effects** turns it on anyway.
+- **Glass** comes in two kinds, in **Settings > Kind of glass**: frosted, which blurs what is behind a panel, and liquid, which is clearer and bends it deep into the edges. Frosted glass needs Android 12, liquid glass Android 13. Devices that advise against it, as many TVs do, get solid panels. **Settings > Glass effects** turns it on anyway.
 - **The software decoder** is slow. Use it for videos with wrong colors or a broken picture.
 - The release build is signed with the debug key. Replace it before publishing the app.
 
@@ -119,3 +119,5 @@ Two of them talk to a real file server, and are skipped unless `SMB_TEST_HOST`, 
 ## Credits
 
 Descriptions, pictures and ratings come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+The liquid glass is a port of [Liquid Glass UI](https://liquidglass.onemorethink.dev) by bilalgursen to Android, under the MIT license. The notices are in [licenses/liquid-glass.txt](licenses/liquid-glass.txt).
