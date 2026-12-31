@@ -168,7 +168,9 @@ fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
     CompositionLocalProvider(LocalBringIntoViewSpec provides vertical) {
       LazyColumn(Modifier.fillMaxSize().then(if (layout.isTv) Modifier else Modifier.fadesUnderBar(list, layout.edgeTop + 44.dp)), list, contentPadding = PaddingValues(bottom = EdgeBottom)) {
         item(key = "top") {
-          if (featured != null) Part(0, "top") { Hero(home, featured, actions, heroHeight, focus, top) { isFar } } else Spacer(Modifier.height(EdgeTop + 60.dp))
+          if (featured != null) Part(0, "top") { Hero(home, featured, actions, heroHeight, focus, top) { isFar } }
+          // Room for the bar, and for the explanation of a problem below it.
+          else Spacer(Modifier.height(EdgeTop + if (home.state.news.isProblem) 128.dp else 60.dp))
         }
         fun shelf(key: String, title: String, note: String?, requester: FocusRequester?, cards: LazyListScope.() -> Unit) = item(key = key) {
           Part(keys.indexOf(key), key) { Shelf(title, note, requester, cards) }
@@ -360,8 +362,8 @@ private fun Thumb(film: Video, featured: Featured, name: String, onOpen: () -> U
 private fun BoxScope.Header(home: HomeContent, actions: HomeActions, isFar: () -> Boolean, modifier: Modifier, tabs: @Composable () -> Unit) {
   val layout = LocalLayout.current
   val news = home.state.news
-  // Without room for words in the bar a problem is explained below it, as long as nothing else is there.
-  if (layout.width < 880.dp && news.isProblem && !isFar()) {
+  // The button has no room for it, so a problem is explained below, as long as nothing else is there.
+  if (news.isProblem && !isFar()) {
     Text(news.text, Modifier.align(Alignment.TopEnd).padding(end = EdgeH, top = EdgeTop + 52.dp).widthIn(max = 372.dp).panel(Panel.Menu, RoundedCornerShape(16.dp)).padding(horizontal = 16.dp, vertical = 10.dp), style = Type.balanced(Type.Note), color = Alarm, textAlign = TextAlign.End, maxLines = 3, overflow = TextOverflow.Ellipsis)
   }
   Row(modifier.align(Alignment.TopCenter).fillMaxWidth().padding(start = EdgeH, end = EdgeH, top = EdgeTop), verticalAlignment = Alignment.CenterVertically) {
@@ -380,8 +382,8 @@ fun News(news: SourceNews, onRefresh: () -> Unit, isShort: Boolean) {
     val sign: @Composable () -> Unit = { if (news.isBusy) Waiting(dot = 5.dp) else Icon(if (news.isProblem) Icons.Alert else Icons.Refresh, null, Modifier.size(18.dp), tint = color) }
     if (isShort) sign() else Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
       // The whole sentence only fits on one line from the width of a TV on.
-      val text = if (news.isBusy && LocalLayout.current.width < 960.dp) "Looking…" else news.text
-      Text(text, Modifier.weight(1f, fill = false), style = Type.balanced(Type.Note).copy(fontWeight = FontWeight.SemiBold), color = color, textAlign = TextAlign.End, maxLines = if (news.isBusy) 1 else 2, overflow = TextOverflow.Ellipsis)
+      val text = if (news.isProblem || news.isBusy && LocalLayout.current.width < 960.dp) news.short else news.text
+      Text(text, Modifier.weight(1f, fill = false), style = Type.balanced(Type.Note).copy(fontWeight = FontWeight.SemiBold), color = color, textAlign = TextAlign.End, maxLines = if (news.isBusy || news.isProblem) 1 else 2, overflow = TextOverflow.Ellipsis)
       sign()
     }
   }

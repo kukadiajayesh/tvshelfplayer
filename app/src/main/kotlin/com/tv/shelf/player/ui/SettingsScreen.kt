@@ -168,7 +168,7 @@ private fun SettingRow(setting: Setting, modifier: Modifier, isFull: Boolean) {
       Icon(setting.icon, null, Modifier.size(26.dp))
       if (isFull) Column(Modifier.weight(1f)) {
         Text(setting.name, style = Type.Row)
-        Text(setting.status, style = Type.Note, color = if (setting.isProblem) Alarm else Quiet)
+        Text(setting.status, Modifier.padding(top = 5.dp), style = Type.Note, color = if (ink != Color.White) ink else if (setting.isProblem) Alarm else Quiet)
       } else {
         Text(setting.name, Modifier.weight(1f), style = Type.Row, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(setting.short, style = Type.Button, color = alarm, maxLines = 1)

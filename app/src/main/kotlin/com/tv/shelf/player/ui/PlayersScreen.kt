@@ -63,7 +63,7 @@ fun PlayersScreen(title: String, subtitle: String, players: List<OtherPlayer>, s
               Column(Modifier.weight(1f)) {
                 Text(player?.label ?: APP_NAME, style = Type.Row)
                 val note = if (player == null) BUILT_IN_NOTE else player.note
-                if (note.isNotEmpty()) Text(note, style = Type.Note)
+                if (note.isNotEmpty()) Text(note, Modifier.padding(top = 5.dp), style = Type.Note)
               }
               if (player == selected) Icon(Icons.Check, "Your usual player", Modifier.size(22.dp))
             }

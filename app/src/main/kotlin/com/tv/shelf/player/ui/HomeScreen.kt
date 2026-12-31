@@ -115,8 +115,8 @@ fun RecentCard(item: Any, home: HomeContent, actions: HomeActions, modifier: Mod
   else if (item is Video) FilmCard(item, home.all, home.films, home.progress, { actions.onFilm(item) }, modifier)
 }
 
-/** Where the videos come from, or what is wrong or going on there. */
-class SourceNews(val text: String, val isProblem: Boolean, val isBusy: Boolean)
+/** Where the videos come from, or what is wrong or going on there. [short] is for a button, which has no room for an explanation. */
+class SourceNews(val text: String, val isProblem: Boolean, val isBusy: Boolean, val short: String = text)
 
 val LibraryState.news: SourceNews get() {
   val (drive, onPcs) = drives.partition { it.downloads.isOnGoogleDrive }
@@ -125,8 +125,8 @@ val LibraryState.news: SourceNews get() {
   val problem = error ?: driveProblem ?: skipped.values.flatten().takeIf { it.isNotEmpty() }?.let { "Skipped: ${it.joinToString()}" }
   return when {
     // Without a connected Drive that is only a quick look whether there is one.
-    isScanning || isDriveLoading && drive.isNotEmpty() -> SourceNews("Looking for new videos…", isProblem = false, isBusy = true)
-    problem != null -> SourceNews(problem, isProblem = true, isBusy = false)
+    isScanning || isDriveLoading && drive.isNotEmpty() -> SourceNews("Looking for new videos…", isProblem = false, isBusy = true, "Looking…")
+    problem != null -> SourceNews(problem, isProblem = true, isBusy = false, if (error != null) "Not connected" else if (driveProblem != null) "Google Drive" else "Drives skipped")
     else -> SourceNews(if (names.size < 2) names.joinToString() else "${names.dropLast(1).joinToString()} and ${names.last()}", isProblem = false, isBusy = false)
   }
 }
