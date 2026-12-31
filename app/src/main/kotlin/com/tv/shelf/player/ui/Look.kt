@@ -28,6 +28,9 @@ import androidx.core.content.edit
 object Look {
   var isMaterial by mutableStateOf(false)
     internal set
+  /** Whether glass is clear and bends what is behind it. Otherwise it is frosted. Material has neither. */
+  var isLiquid by mutableStateOf(false)
+    internal set
 }
 
 /** The colors that only Material has. Those that both designs have are in Theme.kt. */
@@ -46,7 +49,7 @@ object Warm {
 /** What the viewer has chosen about the looks of the app. */
 class LookChoice(private val saved: SharedPreferences) {
   private var forced by mutableStateOf(saved.getBoolean(FORCED, false))
-  /** Frosted glass even where the device advises against it. It may be slow there. */
+  /** Glass to look through, of either kind, even where the device advises against it. It may be slow there. */
   var isGlassForced: Boolean
     get() = forced
     set(value) {
@@ -60,13 +63,26 @@ class LookChoice(private val saved: SharedPreferences) {
       saved.edit { putBoolean(MATERIAL, value) }
     }
 
-  init { Look.isMaterial = saved.getBoolean(MATERIAL, false) }
+  var isLiquid: Boolean
+    get() = Look.isLiquid
+    set(value) {
+      Look.isLiquid = value
+      saved.edit { putBoolean(LIQUID, value) }
+    }
+
+  init {
+    Look.isMaterial = saved.getBoolean(MATERIAL, false)
+    Look.isLiquid = canBend && saved.getBoolean(LIQUID, false)
+  }
 
   companion object {
     private const val FORCED = "force-glass"
     private const val MATERIAL = "material"
+    private const val LIQUID = "liquid-glass"
     /** Nothing before Android 12 can blur at all. */
     val canBlur = Build.VERSION.SDK_INT >= 31
+    /** The lens of liquid glass needs Android 13. */
+    val canBend = Build.VERSION.SDK_INT >= 33
   }
 }
 

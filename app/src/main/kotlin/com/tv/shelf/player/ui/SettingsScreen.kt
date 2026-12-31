@@ -104,10 +104,18 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
   val playing = Setting("player", Icons.Film, "Video player", player, if (player == APP_NAME) "$player, built in" else player, "What opens when you play something. Other players on this device work too.", onClick = onPlayer)
   val look = LocalContext.current.app.look
   val isForced = look.isGlassForced
-  val frost = Setting(
-    "glass", Icons.Glass, "Frosted glass", if (isForced) "Always on" else "Automatic",
-    if (isForced) "Always on" else if (LocalCanFrost.current) "Automatic, on for this device" else "Automatic, off for this device",
-    if (isForced) "Panels blur what is behind them. If moving around feels slow, switch back to automatic." else "Automatic follows what this device recommends. Switch it to always on to have frosted glass anyway. That can be slower.",
+  val isGlassOn = LocalCanFrost.current
+  val kind = Setting(
+    "kind", Icons.Glass, "Kind of glass", if (look.isLiquid) "Liquid" else "Frosted",
+    (if (look.isLiquid) "Liquid" else "Frosted") + if (isGlassOn) "" else ", but glass is off for this device",
+    (if (look.isLiquid) "Clear panels that bend what is behind them along their edges. Press to go back to frosted glass." else "Panels blur what is behind them. Press for liquid glass, which is clearer and bends the light along its edges.") +
+      if (isGlassOn) "" else " To see it, switch Glass effects to always on.",
+    isSwitch = true,
+  ) { look.isLiquid = !look.isLiquid }
+  val effects = Setting(
+    "glass", Icons.Panes, "Glass effects", if (isForced) "Always on" else "Automatic",
+    if (isForced) "Always on" else if (isGlassOn) "Automatic, on for this device" else "Automatic, off for this device",
+    if (isForced) "Panels let through what is behind them. If moving around feels slow, switch back to automatic." else "Automatic follows what this device recommends. Switch it to always on to look through the glass anyway. That can be slower.",
     isSwitch = true,
   ) { look.isGlassForced = !isForced }
   val design = Setting(
@@ -116,7 +124,7 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
     isSwitch = true,
   ) { look.isMaterial = !look.isMaterial }
   // There is no glass in Material.
-  val others = listOfNotNull(playing, design, frost.takeIf { LookChoice.canBlur && !look.isMaterial })
+  val others = listOfNotNull(playing, design, kind.takeIf { LookChoice.canBend && !look.isMaterial }, effects.takeIf { LookChoice.canBlur && !look.isMaterial })
   val settings = pcs + google + add + others
   var selected by remember { mutableStateOf(focus.initial) }
   // The other design is made of other parts, and the selection would be lost with the old ones.

@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -46,15 +47,18 @@ import com.tv.shelf.player.app
 import java.util.function.Consumer
 import kotlin.math.roundToInt
 
-/** What a panel is made of: tinted frosted glass, or a [solid] color where the device cannot do that. In Material it is a [warm] one. */
-enum class Panel(val tint: Color, val solid: Color, val warm: Color) {
-  Bar(Color(0x9E262830), Color(0xFF24262E), Warm.High),
-  List(Color(0x99242830), Color(0xFF20232A), Warm.Low),
-  Button(Color(0xB83A3C46), Color(0xFF3A3C46), Warm.High),
-  Card(Color(0xA82C2F38), Color(0xFF2A2D35), Warm.Raised),
-  Menu(Color(0xBD282B34), Color(0xFF2A2D36), Warm.High),
+/**
+ * What a panel is made of: glass with a [tint], or a [solid] color where the device cannot do that. In Material it is a [warm] one.
+ * Liquid glass is tinted less, with [clear], and blurs only as much as [haze]. More of both where there is more to read.
+ */
+enum class Panel(val tint: Color, val solid: Color, val warm: Color, val clear: Color, val haze: Dp) {
+  Bar(Color(0x9E262830), Color(0xFF24262E), Warm.High, Color(0x5C262830), 5.dp),
+  List(Color(0x99242830), Color(0xFF20232A), Warm.Low, Color(0x80242830), 12.dp),
+  Button(Color(0xB83A3C46), Color(0xFF3A3C46), Warm.High, Color(0x5C3A3C46), 5.dp),
+  Card(Color(0xA82C2F38), Color(0xFF2A2D35), Warm.Raised, Color(0x702C2F38), 8.dp),
+  Menu(Color(0xBD282B34), Color(0xFF2A2D36), Warm.High, Color(0x8C282B34), 12.dp),
   /** A film cannot be blurred, so hardly anything of it may show through. */
-  OverFilm(Color(0xF0282B34), Color(0xFF2A2D36), Color(0xF03A342B));
+  OverFilm(Color(0xF0282B34), Color(0xFF2A2D36), Color(0xF03A342B), Color(0x8C282B34), 12.dp);
 
   /** For what is not made of glass anyway. */
   val fill get() = if (Look.isMaterial) warm else solid
@@ -98,7 +102,7 @@ private class Behind(val picture: GraphicsLayer) {
 
 private val LocalBehind = compositionLocalOf<Behind?> { null }
 
-/** Puts [front] over [behind]. The panels in [front] show what is behind them, blurred. */
+/** Puts [front] over [behind]. The panels in [front] show what is behind them, through frosted or liquid glass. */
 @Composable
 fun Layered(behind: @Composable BoxScope.() -> Unit, modifier: Modifier = Modifier, front: @Composable BoxScope.() -> Unit) {
   val layer = rememberGraphicsLayer()
@@ -120,45 +124,55 @@ fun Layered(behind: @Composable BoxScope.() -> Unit, modifier: Modifier = Modifi
 fun Modifier.panel(panel: Panel, shape: Shape): Modifier {
   if (Look.isMaterial) return background(panel.warm, shape)
   val canFrost = LocalCanFrost.current
+  val isLiquid = canFrost && Look.isLiquid
   // Without anything to blur, over a film or a picture that is out of focus already, the tint is all it takes.
   val behind = LocalBehind.current.takeIf { canFrost }
   val film = LocalFilmStill.current.takeIf { canFrost && behind == null }
-  val blurred = rememberGraphicsLayer()
+  val seen = rememberGraphicsLayer()
   var position by remember { mutableStateOf(Offset.Zero) }
   val track = if (behind == null && film == null) Modifier else Modifier.onGloballyPositioned { position = it.positionInRoot() }
   return then(track).drawWithCache {
     val outline = shape.createOutline(size, layoutDirection, this)
     val path = Path().apply { addOutline(outline) }
-    val light = Brush.verticalGradient(0f to Color.White.copy(alpha = 0.22f), 0.35f to Color.White.copy(alpha = 0.05f), 1f to Color.Transparent)
+    val light = Brush.verticalGradient(*if (isLiquid) LIQUID_EDGE else FROSTED_EDGE)
     val edge = Stroke(1.dp.toPx())
-    val blur = if (behind == null) null else BlurEffect(BLUR.toPx(), BLUR.toPx(), TileMode.Clamp)
+    val drop = if (isLiquid && (behind != null || film != null)) dropOf(outline, size, WIDEST_RIM.toPx()) else null
+    val lens = if (Build.VERSION.SDK_INT >= 33 && drop != null) liquid(panel, drop, size, isSoft = behind == null) else null
+    val effect = lens ?: if (behind == null) null else BlurEffect(BLUR.toPx(), BLUR.toPx(), TileMode.Clamp)
+    // The lens has made it vivid and tinted it already.
+    val tint = if (lens != null) Color.Transparent else if (film != null && panel == Panel.OverFilm) Panel.Menu.tint else panel.tint
     onDrawBehind {
       val still = film?.value
-      if (still != null) clipPath(path) {
-        drawRect(Color.Black)
-        val from = still.place.topLeft - position
-        drawImage(
-          still.picture, dstOffset = IntOffset(from.x.roundToInt(), from.y.roundToInt()), dstSize = IntSize(still.place.width.roundToInt(), still.place.height.roundToInt()),
-          colorFilter = vivid, filterQuality = FilterQuality.Medium,
-        )
-        drawRect(if (panel == Panel.OverFilm) Panel.Menu.tint else panel.tint)
-      } else if (behind == null) {
-        drawPath(path, if (canFrost) panel.tint else panel.solid)
-      } else {
-        blurred.renderEffect = blur
-        blurred.record {
-          val from = position - behind.origin
-          translate(-from.x, -from.y) { drawLayer(behind.picture) }
+      if (behind == null && still == null) drawPath(path, if (canFrost) panel.tint else panel.solid)
+      else {
+        seen.renderEffect = effect
+        seen.record {
+          if (still != null) {
+            drawRect(Color.Black)
+            val from = still.place.topLeft - position
+            drawImage(
+              still.picture, dstOffset = IntOffset(from.x.roundToInt(), from.y.roundToInt()), dstSize = IntSize(still.place.width.roundToInt(), still.place.height.roundToInt()),
+              colorFilter = vivid.takeIf { lens == null }, filterQuality = FilterQuality.Medium,
+            )
+          } else if (behind != null) {
+            val from = position - behind.origin
+            translate(-from.x, -from.y) { drawLayer(behind.picture) }
+          }
         }
         clipPath(path) {
-          drawLayer(blurred)
-          drawRect(panel.tint)
+          drawLayer(seen)
+          drawRect(tint)
         }
       }
-      // Light that catches the upper edge.
+      // Light that catches the edge.
       drawPath(path, light, style = edge)
     }
   }
 }
 
 private val BLUR = 24.dp
+
+/** On frosted glass only the upper edge catches the light. */
+private val FROSTED_EDGE = arrayOf(0f to Color.White.copy(alpha = 0.22f), 0.35f to Color.White.copy(alpha = 0.05f), 1f to Color.Transparent)
+/** Through liquid glass it goes on, and the lower edge catches some of it too. */
+private val LIQUID_EDGE = arrayOf(0f to Color.White.copy(alpha = 0.5f), 0.4f to Color.White.copy(alpha = 0.1f), 0.7f to Color.White.copy(alpha = 0.08f), 1f to Color.White.copy(alpha = 0.3f))
