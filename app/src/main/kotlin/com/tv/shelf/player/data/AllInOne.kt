@@ -59,6 +59,9 @@ class AllInOne(private val state: LibraryState) {
   /** The show that [video] is an episode of. */
   fun showOf(video: Video): Series? = showsByEpisode[video.id]
   private val showsByEpisode by lazy { series.flatMap { show -> show.episodes.map { it.video.id to show } }.toMap() }
+  /** The same, also for its extras. */
+  fun seriesWith(video: Video): Series? = seriesByVideo[video.id]
+  private val seriesByVideo by lazy { series.flatMap { show -> show.videos.map { it.id to show } }.toMap() }
   private val loose by lazy { looseVideos.map { it.id }.toSet() }
 
   fun source(video: Video) = when {

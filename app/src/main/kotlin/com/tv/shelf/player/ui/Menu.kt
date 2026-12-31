@@ -50,7 +50,7 @@ class Choice(val name: String, val note: String = "", val isChosen: Boolean = fa
 /**
  * A menu that grows out of the button at [from], given in the coordinates of the box around it, and goes back into it.
  * The selection then returns to that button, [opener].
- * It lies above the button. The remote control stays in it until something is chosen or Back is pressed.
+ * It lies above the button, or below one in the upper half. The remote control stays in it until something is chosen or Back is pressed.
  */
 @Composable
 fun Menu(isOpen: Boolean, from: Rect, title: String?, choices: List<Choice>, onClose: () -> Unit, opener: FocusRequester, width: Dp = 300.dp, panel: Panel = Panel.Menu) {
@@ -66,17 +66,23 @@ fun Menu(isOpen: Boolean, from: Rect, title: String?, choices: List<Choice>, onC
   val edge = 16.dp
   // A finger closes it by going anywhere else.
   if (isOpen) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onClose() } })
+  // From a button at the top it opens downwards.
+  var isBelow by remember { mutableStateOf(false) }
   Box(
     Modifier.layout { measurable, constraints ->
-      val bottom = from.top.toInt() - 14.dp.roundToPx()
-      val menu = measurable.measure(Constraints(maxWidth = constraints.maxWidth, maxHeight = (bottom - edge.roundToPx()).coerceAtLeast(0)))
+      val gap = 14.dp.roundToPx()
+      isBelow = from.center.y < constraints.maxHeight / 2
+      val bottom = from.top.toInt() - gap
+      val top = from.bottom.toInt() + gap
+      val room = if (isBelow) constraints.maxHeight - top else bottom
+      val menu = measurable.measure(Constraints(maxWidth = constraints.maxWidth, maxHeight = (room - edge.roundToPx()).coerceAtLeast(0)))
       layout(constraints.maxWidth, constraints.maxHeight) {
         val last = constraints.maxWidth - menu.width - edge.roundToPx()
-        menu.place((from.left.toInt() - 8.dp.roundToPx()).coerceAtMost(last).coerceAtLeast(0), bottom - menu.height)
+        menu.place((from.left.toInt() - 8.dp.roundToPx()).coerceAtMost(last).coerceAtLeast(0), if (isBelow) top else bottom - menu.height)
       }
     }
   ) {
-    val origin = TransformOrigin(0.4f, 1f)
+    val origin = if (isBelow) TransformOrigin(0.7f, 0f) else TransformOrigin(0.4f, 1f)
     AnimatedVisibility(isOpen, enter = scaleIn(settling(), 0.8f, origin) + fadeIn(tween(130)), exit = scaleOut(settling(), 0.8f, origin) + fadeOut(tween(150))) {
       val first = remember { FocusRequester() }
       val start = choices.indexOfFirst { it.isChosen }.coerceAtLeast(0)

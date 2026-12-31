@@ -102,7 +102,7 @@ fun NarrowHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
       }
       if (home.recent.isNotEmpty()) item(key = "recent") {
         Shelf("Recently added", null) {
-          itemsIndexed(home.recent, key = { _, it -> it.id }) { _, it -> FilmCard(it, home.all, home.films, home.progress, { actions.onFilm(it) }, width) }
+          itemsIndexed(home.recent, key = { index, _ -> home.recentIds[index] }) { _, it -> RecentCard(it, home, actions, width) }
         }
       }
       if (home.all.series.isNotEmpty()) item(key = "series") {

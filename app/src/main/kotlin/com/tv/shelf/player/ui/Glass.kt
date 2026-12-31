@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,9 +20,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
@@ -35,10 +39,13 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import com.tv.shelf.player.app
 import java.util.function.Consumer
+import kotlin.math.roundToInt
 
 /** What a panel is made of: tinted frosted glass, or a [solid] color where the device cannot do that. */
 enum class Panel(val tint: Color, val solid: Color) {
@@ -91,6 +98,15 @@ private fun rememberIsBlurEnabled(): Boolean {
   return isEnabled
 }
 
+/** A playing film out of focus, and where on the screen it is. */
+class FilmStill(val picture: ImageBitmap, val place: Rect)
+
+/**
+ * For panels over a playing film. The film is not drawn by the app, so there is nothing to blur but small stills of it.
+ * Without one a panel is only tinted. The value is only read while drawing.
+ */
+val LocalFilmStill = staticCompositionLocalOf<State<FilmStill?>?> { null }
+
 private class Behind(val picture: GraphicsLayer) {
   var origin by mutableStateOf(Offset.Zero)
 }
@@ -120,9 +136,10 @@ fun Modifier.panel(panel: Panel, shape: Shape): Modifier {
   val canFrost = LocalCanFrost.current
   // Without anything to blur, over a film or a picture that is out of focus already, the tint is all it takes.
   val behind = LocalBehind.current.takeIf { canFrost }
+  val film = LocalFilmStill.current.takeIf { canFrost && behind == null }
   val blurred = rememberGraphicsLayer()
   var position by remember { mutableStateOf(Offset.Zero) }
-  val track = if (behind == null) Modifier else Modifier.onGloballyPositioned { position = it.positionInRoot() }
+  val track = if (behind == null && film == null) Modifier else Modifier.onGloballyPositioned { position = it.positionInRoot() }
   return then(track).drawWithCache {
     val outline = shape.createOutline(size, layoutDirection, this)
     val path = Path().apply { addOutline(outline) }
@@ -130,7 +147,16 @@ fun Modifier.panel(panel: Panel, shape: Shape): Modifier {
     val edge = Stroke(1.dp.toPx())
     val blur = if (behind == null) null else BlurEffect(BLUR.toPx(), BLUR.toPx(), TileMode.Clamp)
     onDrawBehind {
-      if (behind == null) {
+      val still = film?.value
+      if (still != null) clipPath(path) {
+        drawRect(Color.Black)
+        val from = still.place.topLeft - position
+        drawImage(
+          still.picture, dstOffset = IntOffset(from.x.roundToInt(), from.y.roundToInt()), dstSize = IntSize(still.place.width.roundToInt(), still.place.height.roundToInt()),
+          colorFilter = vivid, filterQuality = FilterQuality.Medium,
+        )
+        drawRect(if (panel == Panel.OverFilm) Panel.Menu.tint else panel.tint)
+      } else if (behind == null) {
         drawPath(path, if (canFrost) panel.tint else panel.solid)
       } else {
         blurred.renderEffect = blur

@@ -55,7 +55,9 @@ class HomeActions(
 )
 
 /** What Home shows, on a screen of any shape. */
-class HomeContent(val state: LibraryState, val all: AllInOne, val films: Films, val progress: Map<String, Progress>, val featured: Featured?, val started: List<Video>, val recent: List<Video>) {
+class HomeContent(val state: LibraryState, val all: AllInOne, val films: Films, val progress: Map<String, Progress>, val featured: Featured?, val started: List<Video>, val recent: List<Any>) {
+  /** What was added last, from new to old: films, clips and whole series. */
+  val recentIds = recent.map { if (it is Series) it.id else (it as Video).id }
   /** Folders first, then the films that are not in one. */
   val movies: List<Any> = all.folders + films.oneEach(all.looseVideos)
   /** What the list on Home consists of before the rows of movies, from top to bottom. */
@@ -77,7 +79,7 @@ fun HomeScreen(state: LibraryState, all: AllInOne, films: Films, progress: Map<S
       .sortedByDescending { it.second.updatedAt }.map { it.first }.let(films::oneEach).take(15)
   }
   // On a small collection this would only repeat the list below it.
-  val recent = remember(films) { if (all.videos.size > 10) films.oneEach(all.videos.sortedByDescending { it.modifiedMillis }).take(15) else emptyList() }
+  val recent = remember(films) { if (all.videos.size > 10) films.newest(15) else emptyList() }
   val newest = remember(films) { films.oneEach(all.featured) }
   val ambience = LocalAmbience.current
   val featured = remember(newest) {
@@ -104,6 +106,13 @@ fun StartedCard(video: Video, home: HomeContent, onClick: () -> Unit, modifier: 
   val progress = home.all.progress(video, home.progress)
   val show = home.all.showOf(video)
   if (show != null) EpisodeCard(video, show, progress, onClick, modifier) else VideoCard(video, progress, onClick, modifier)
+}
+
+/** A film or a whole series that is new. */
+@Composable
+fun RecentCard(item: Any, home: HomeContent, actions: HomeActions, modifier: Modifier) {
+  if (item is Series) SeriesCard(item, { actions.onSeries(item) }, modifier)
+  else if (item is Video) FilmCard(item, home.all, home.films, home.progress, { actions.onFilm(item) }, modifier)
 }
 
 /** Where the videos come from, or what is wrong or going on there. */

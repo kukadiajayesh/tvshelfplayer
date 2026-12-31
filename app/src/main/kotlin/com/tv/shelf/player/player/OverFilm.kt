@@ -1,9 +1,11 @@
 package com.tv.shelf.player.player
 
 import android.graphics.Bitmap
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,6 +36,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -70,6 +74,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -100,9 +105,12 @@ import com.tv.shelf.player.ui.Choice
 import com.tv.shelf.player.ui.EdgeBottom
 import com.tv.shelf.player.ui.EdgeH
 import com.tv.shelf.player.ui.EdgeTop
+import com.tv.shelf.player.ui.FilmStill
 import com.tv.shelf.player.ui.FocusFirst
 import com.tv.shelf.player.ui.FullPicture
 import com.tv.shelf.player.ui.Icons
+import com.tv.shelf.player.ui.LocalCanFrost
+import com.tv.shelf.player.ui.LocalFilmStill
 import com.tv.shelf.player.ui.LocalLayout
 import com.tv.shelf.player.ui.Menu
 import com.tv.shelf.player.ui.Night
@@ -111,14 +119,18 @@ import com.tv.shelf.player.ui.PillButton
 import com.tv.shelf.player.ui.Pressable
 import com.tv.shelf.player.ui.RoundButton
 import com.tv.shelf.player.ui.Type
+import com.tv.shelf.player.ui.blur
 import com.tv.shelf.player.ui.formatTime
 import com.tv.shelf.player.ui.keepsSideways
 import com.tv.shelf.player.ui.panel
 import com.tv.shelf.player.ui.settling
 import com.tv.shelf.player.ui.shadeOf
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private const val HIDE_AFTER_MS = 4_000L
+private val PLAY_SIZE = 84.dp
 
 /** The video that plays after this one, while the viewer can still decide against it. */
 class Upcoming(val kind: String, val name: String, val about: String, val video: Video, val backdrop: String?, val seconds: Int, val onPlay: () -> Unit, val onStop: () -> Unit)
@@ -132,6 +144,11 @@ class OverFilm {
   var message by mutableStateOf<String?>(null)
   var next by mutableStateOf<Upcoming?>(null)
   var secondsLeft by mutableIntStateOf(0)
+  /** Where the viewer is skipping to, until the player goes there. */
+  var skippingTo by mutableStateOf<Long?>(null)
+  val size = FilmSize()
+  /** Where on the screen the controls begin, in pixels from the top. */
+  internal var controlsTop by mutableFloatStateOf(0f)
 
   var isOpen by mutableStateOf(false)
     private set
@@ -163,12 +180,30 @@ fun BehindFilm(state: OverFilm) {
 /**
  * Everything over the film: the controls, short messages, and what comes next.
  * [onAside] moves the film: 0 fills the screen, 1 leaves room for what comes next.
+ * [onSubtitles] lifts the subtitles, from 0 where they belong to 1 above the controls, which begin at the height given.
+ * [onZoom] makes the film larger than fits on the screen.
+ * [still] takes a small picture of the film as it is now, if that is possible.
  */
 @Composable
-fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -> Unit, onAside: (Float) -> Unit) {
+fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -> Unit, onAside: (Float) -> Unit, onSubtitles: (lift: Float, controlsTop: Float) -> Unit, onZoom: (Float) -> Unit, still: suspend () -> FilmShot?) {
   val aside = animateFloatAsState(if (state.next != null) 1f else 0f, settling(), label = "aside").value
   SideEffect { onAside(aside) }
-  Box(Modifier.fillMaxSize()) {
+  // In the corner all of it should be seen.
+  val zoom = animateFloatAsState(if (state.next != null) 1f else state.size.zoom, settling(), label = "zoom").value
+  SideEffect { onZoom(zoom) }
+  val lift = animateFloatAsState(if (state.isOpen && state.next == null && state.controlsTop > 0f) 1f else 0f, settling(), label = "subtitles").value
+  val controlsTop = state.controlsTop
+  SideEffect { onSubtitles(lift, controlsTop) }
+  val film = remember { mutableStateOf<FilmStill?>(null) }
+  if (LocalCanFrost.current) LaunchedEffect(state.isOpen && state.next == null) {
+    if (state.isOpen && state.next == null) watchFilm(still) { film.value = it }
+    else {
+      // The controls are still fading out.
+      delay(300)
+      film.value = null
+    }
+  }
+  CompositionLocalProvider(LocalFilmStill provides film) { Box(Modifier.fillMaxSize()) {
     val player = state.player
     if (player != null && state.next == null) {
       fun toggle() = if (state.isOpen) state.close() else state.open()
@@ -185,16 +220,49 @@ fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -
       val next = remember { state.next }
       if (next != null) NextUp(next, state.secondsLeft)
     }
-    Message(state.message)
-  }
+    Message(state.message, isBelowButtons = state.isOpen)
+  } }
 }
 
+/** A small still of the film, and where on the screen the film is. */
+class FilmShot(val picture: Bitmap, val place: Rect)
+
+/** Takes stills one after the other and hands them on out of focus. Gives up where the device only returns black. */
+private suspend fun watchFilm(still: suspend () -> FilmShot?, onStill: (FilmStill?) -> Unit) {
+  var before: IntArray? = null
+  var failures = 0
+  while (failures < 8) {
+    val shot = still()
+    val pixels = shot?.picture?.let { picture -> IntArray(picture.width * picture.height).also { picture.getPixels(it, 0, picture.width, 0, 0, picture.width, picture.height) } }
+    if (shot == null || pixels == null || pixels.all { it and 0xFFFFFF == 0 }) failures++ else {
+      if (before == null) Log.i("OverFilm", "The device gives stills of the film")
+      failures = 0
+      val (width, height) = shot.picture.width to shot.picture.height
+      val picture = withContext(Dispatchers.Default) {
+        repeat(3) { blur(pixels, width, height, 3) }
+        // Halfway from the one before, so that the colors flow instead of jumping.
+        before?.takeIf { it.size == pixels.size }?.forEachIndexed { i, old -> pixels[i] = mix(old, pixels[i]) }
+        Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
+      }
+      before = pixels
+      onStill(FilmStill(picture, shot.place))
+    }
+    delay(180)
+  }
+  Log.i("OverFilm", "No stills of the film on this device")
+  onStill(null)
+}
+
+/** The color in the middle between two opaque ones. */
+internal fun mix(a: Int, b: Int): Int = (0xFF shl 24) or (((a and 0xFEFEFE) ushr 1) + ((b and 0xFEFEFE) ushr 1))
+
 @Composable
-private fun BoxScope.Message(text: String?) {
+private fun BoxScope.Message(text: String?, isBelowButtons: Boolean) {
+  val down by animateDpAsState(if (isBelowButtons) ButtonHeight + 14.dp else 0.dp, settling(), label = "message")
   var last by remember { mutableStateOf("") }
   if (text != null) SideEffect { last = text }
   AnimatedVisibility(
-    text != null, Modifier.align(Alignment.TopCenter).padding(top = EdgeTop, start = EdgeH, end = EdgeH),
+    text != null, Modifier.align(Alignment.TopCenter).padding(top = EdgeTop + down, start = EdgeH, end = EdgeH),
     enter = slideInVertically(settling()) { -it / 2 } + scaleIn(settling(), 0.94f) + fadeIn(tween(180)),
     exit = slideOutVertically(settling()) { -it / 2 } + scaleOut(settling(), 0.94f) + fadeOut(tween(180)),
   ) {
@@ -206,7 +274,7 @@ private fun BoxScope.Message(text: String?) {
   }
 }
 
-private enum class PlayerMenu { Subtitles, Sound, Speed }
+private enum class PlayerMenu { Subtitles, Sound, Picture }
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -219,12 +287,13 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
     player.addListener(listener)
     onDispose { player.removeListener(listener) }
   }
-  val position by produceState(player.currentPosition, player, news) {
+  val current by produceState(player.currentPosition, player, news) {
     while (true) {
       value = player.currentPosition
       delay(250)
     }
   }
+  val position = state.skippingTo ?: current
   val isPlaying = remember(news) { player.playWhenReady && player.playbackState != Player.STATE_ENDED }
   val duration = remember(news) { player.duration.takeIf { it != C.TIME_UNSET } ?: 0L }
   val tracks = remember(news) { player.currentTracks }
@@ -242,8 +311,24 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
   FocusFirst(play)
   var isSeeking by remember { mutableStateOf(false) }
 
+  @Composable
+  fun Pills(modifier: Modifier) {
+    Row(modifier.keepsSideways(), Arrangement.spacedBy(8.dp)) {
+      val texts = tracks.choices(C.TRACK_TYPE_TEXT)
+      val sounds = tracks.choices(C.TRACK_TYPE_AUDIO)
+      @Composable
+      fun Opener(kind: PlayerMenu, icon: ImageVector, label: String, text: String) = PillWithIcon(
+        icon, text, "$label: $text", { menu = if (menu == kind) null else kind; last = kind },
+        Modifier.focusRequester(buttons.getValue(kind)).onGloballyPositioned { places[kind] = it.boundsInRoot() },
+      )
+      if (texts.isNotEmpty()) Opener(PlayerMenu.Subtitles, Icons.Subtitles, "Subtitles", texts.firstOrNull { it.isSelected }?.short ?: "Off")
+      if (sounds.size > 1) Opener(PlayerMenu.Sound, Icons.Sound, "Sound", sounds.firstOrNull { it.isSelected }?.short ?: "")
+      Opener(PlayerMenu.Picture, Icons.Picture, "Picture size", state.size.name)
+    }
+  }
+
   Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.3f), 0.26f to Color.Transparent, 0.44f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.86f)))) {
-    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = EdgeH, end = EdgeH, bottom = EdgeBottom)) {
+    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = EdgeH, end = EdgeH, bottom = EdgeBottom).onGloballyPositioned { state.controlsTop = it.positionInRoot().y }) {
       val nameLight by animateFloatAsState(if (isSeeking) 0f else 1f, tween(160), label = "name")
       Column(Modifier.graphicsLayer { alpha = nameLight }) {
         if (state.about.isNotEmpty()) Text(state.about, style = Type.Button, color = Color.White.copy(alpha = 0.86f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -255,30 +340,18 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
         Text(formatTime(position), style = style)
         if (duration > 0) Text("-${formatTime((duration - position).coerceAtLeast(0))}", style = style)
       }
-      Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(66.dp).keepsSideways()) {
-        // In the middle, unless the buttons on the right need that room.
-        val isTight = layout.width < 900.dp
-        Row(Modifier.align(if (isTight) Alignment.CenterStart else Alignment.Center), Arrangement.spacedBy(if (isTight) 8.dp else 12.dp), Alignment.CenterVertically) {
+      Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(PLAY_SIZE + 4.dp).keepsSideways()) {
+        // As many on the left as on the right, so that the big one is exactly in the middle.
+        Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(if (layout.width < 600.dp) 8.dp else 12.dp), Alignment.CenterVertically) {
           RoundButton(Icons.Previous, "Previous", { player.seekToPrevious(); state.stay() }, size = 52.dp)
           RoundButton(Icons.Back10, "Back 10 seconds", { onSkip(-1, 0) }, size = 52.dp, iconSize = 26.dp)
-          RoundButton(if (isPlaying) Icons.Pause else Icons.Play, if (isPlaying) "Pause" else "Play", { if (isPlaying) player.pause() else player.play(); state.stay() }, Modifier.focusRequester(play), size = 64.dp, iconSize = 34.dp, isMain = true)
+          RoundButton(if (isPlaying) Icons.Pause else Icons.Play, if (isPlaying) "Pause" else "Play", { if (isPlaying) player.pause() else player.play(); state.stay() }, Modifier.focusRequester(play), size = PLAY_SIZE, iconSize = 46.dp, isMain = true)
           RoundButton(Icons.Forward10, "Forward 10 seconds", { onSkip(1, 0) }, size = 52.dp, iconSize = 26.dp)
-          if (hasNext) RoundButton(Icons.Next, "Next video", { player.seekToNextMediaItem(); state.stay() }, size = 52.dp)
-        }
-        Row(Modifier.align(Alignment.CenterEnd), Arrangement.spacedBy(8.dp)) {
-          val texts = tracks.choices(C.TRACK_TYPE_TEXT)
-          val sounds = tracks.choices(C.TRACK_TYPE_AUDIO)
-          @Composable
-          fun Opener(kind: PlayerMenu, icon: ImageVector, label: String, text: String) = PillWithIcon(
-            icon, text, "$label: $text", { menu = if (menu == kind) null else kind; last = kind },
-            Modifier.focusRequester(buttons.getValue(kind)).onGloballyPositioned { places[kind] = it.boundsInRoot() },
-          )
-          if (texts.isNotEmpty()) Opener(PlayerMenu.Subtitles, Icons.Subtitles, "Subtitles", texts.firstOrNull { it.isSelected }?.short ?: "Off")
-          if (sounds.size > 1) Opener(PlayerMenu.Sound, Icons.Sound, "Sound", sounds.firstOrNull { it.isSelected }?.short ?: "")
-          Opener(PlayerMenu.Speed, Icons.Speed, "Speed", speedName(player.playbackParameters.speed))
+          if (hasNext) RoundButton(Icons.Next, "Next video", { player.seekToNextMediaItem(); state.stay() }, size = 52.dp) else Spacer(Modifier.size(52.dp))
         }
       }
     }
+    Pills(Modifier.align(Alignment.TopEnd).padding(top = EdgeTop, end = layout.edgeRight))
     fun close() {
       menu = null
       state.stay()
@@ -295,7 +368,7 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
       }
     }
     Menu(
-      menu != null, places[menu ?: last] ?: Rect.Zero, title = when (menu ?: last) { PlayerMenu.Subtitles -> "Subtitles"; PlayerMenu.Sound -> "Sound"; PlayerMenu.Speed -> "Speed" },
+      menu != null, places[menu ?: last] ?: Rect.Zero, title = when (menu ?: last) { PlayerMenu.Subtitles -> "Subtitles"; PlayerMenu.Sound -> "Sound"; PlayerMenu.Picture -> "Picture size" },
       choices = when (menu ?: last) {
         PlayerMenu.Subtitles -> {
           val texts = choices(C.TRACK_TYPE_TEXT)
@@ -305,19 +378,21 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
           }) + texts
         }
         PlayerMenu.Sound -> choices(C.TRACK_TYPE_AUDIO)
-        PlayerMenu.Speed -> listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).map { speed ->
-          Choice(speedName(speed), if (speed == 1f) "Normal" else "", player.playbackParameters.speed == speed) {
-            player.setPlaybackSpeed(speed)
-            close()
-          }
+        PlayerMenu.Picture -> {
+          val size = state.size
+          // The menu stays open for zooming, which takes a few steps to get right.
+          listOf(
+            Choice("Fit", "The whole picture", size.isFit) { size.fit(); close() },
+            Choice("Crop", if (size.full < 1.01f) "This one fills the screen already" else "Fills the screen, cuts off the edges", size.isCrop) { size.crop(); close() },
+            Choice("Zoom in", if (size.isCustom) "Now ${size.name}" else "A little at a time", size.isCustom) { if (size.canZoomIn) size.zoomIn() },
+            Choice("Zoom out", "") { if (size.canZoomOut) size.zoomOut() },
+          )
         }
       },
       onClose = ::close, opener = buttons.getValue(last), width = 280.dp, panel = Panel.OverFilm,
     )
   }
 }
-
-private fun speedName(speed: Float) = "${if (speed % 1f == 0f) speed.toInt() else speed}×"
 
 private class Track(val group: Tracks.Group, val index: Int) {
   val isSelected = group.isTrackSelected(index)

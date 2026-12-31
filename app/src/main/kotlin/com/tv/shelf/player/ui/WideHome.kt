@@ -107,7 +107,7 @@ fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
   val hasMovieInfo = LocalMovies.current.isNotEmpty()
   val rows = remember(home.movies, layout.columns) { home.movies.chunked(layout.columns) }
   val focus = rememberFocusMemory(
-    "play".takeIf { featured != null } ?: home.started.firstOrNull()?.let { "continue|${it.id}" } ?: home.recent.firstOrNull()?.let { "recent|${it.id}" }
+    "play".takeIf { featured != null } ?: home.started.firstOrNull()?.let { "continue|${it.id}" } ?: home.recentIds.firstOrNull()?.let { "recent|$it" }
       ?: home.all.folders.firstOrNull()?.let { "all|${it.id}" } ?: home.all.looseVideos.firstOrNull()?.let { "all|${it.id}" }
   )
 
@@ -178,7 +178,7 @@ fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
           itemsIndexed(home.started, key = { _, it -> it.id }) { _, it -> StartedCard(it, home, { actions.onVideo(it) }, width.remembered(focus, "continue|${it.id}")) }
         }
         if (home.recent.isNotEmpty()) shelf("recent", "Recently added", null, other.takeIf { featured == null && home.started.isEmpty() }) {
-          itemsIndexed(home.recent, key = { _, it -> it.id }) { _, it -> FilmCard(it, home.all, home.films, home.progress, { actions.onFilm(it) }, width.remembered(focus, "recent|${it.id}")) }
+          itemsIndexed(home.recent, key = { index, _ -> home.recentIds[index] }) { index, it -> RecentCard(it, home, actions, width.remembered(focus, "recent|${home.recentIds[index]}")) }
         }
         if (home.all.series.isNotEmpty()) shelf("series", "Series", if (home.all.series.size == 1) "1 show" else "${home.all.series.size} shows", series) {
           itemsIndexed(home.all.series, key = { _, it -> it.id }) { _, it -> SeriesCard(it, { actions.onSeries(it) }, width.remembered(focus, it.id)) }
@@ -379,7 +379,9 @@ fun News(news: SourceNews, onRefresh: () -> Unit, isShort: Boolean) {
     val color = if (news.isProblem && ink == Color.White) Alarm else ink
     val sign: @Composable () -> Unit = { if (news.isBusy) Waiting(dot = 5.dp) else Icon(if (news.isProblem) Icons.Alert else Icons.Refresh, null, Modifier.size(18.dp), tint = color) }
     if (isShort) sign() else Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
-      Text(news.text, Modifier.weight(1f, fill = false), style = Type.balanced(Type.Note).copy(fontWeight = FontWeight.SemiBold), color = color, textAlign = TextAlign.End, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      // The whole sentence only fits on one line from the width of a TV on.
+      val text = if (news.isBusy && LocalLayout.current.width < 960.dp) "Looking…" else news.text
+      Text(text, Modifier.weight(1f, fill = false), style = Type.balanced(Type.Note).copy(fontWeight = FontWeight.SemiBold), color = color, textAlign = TextAlign.End, maxLines = if (news.isBusy) 1 else 2, overflow = TextOverflow.Ellipsis)
       sign()
     }
   }
