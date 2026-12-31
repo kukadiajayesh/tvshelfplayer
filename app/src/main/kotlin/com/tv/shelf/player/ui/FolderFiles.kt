@@ -92,6 +92,7 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.tv.shelf.player.app
 import com.tv.shelf.player.data.Video
+import com.tv.shelf.player.edit.Edit
 import com.tv.shelf.player.files.Clash
 import com.tv.shelf.player.files.Entry
 import com.tv.shelf.player.files.Held
@@ -146,10 +147,17 @@ private sealed interface Asked {
   class Delete(val entries: List<Entry>) : Asked
   class Details(val entries: List<Entry>) : Asked
   class Clashes(val held: Held, val names: List<Entry>) : Asked
+  class Convert(val entry: Entry) : Asked
+  class Split(val entry: Entry) : Asked
+  class Clean(val entry: Entry) : Asked
+  class Join(val entries: List<Entry>) : Asked
 }
 
+/** The one with this [id], or else the one in its place, [at]. Only in a list from after the change number [since]. */
+private class Wish(val id: String?, val at: Int, val since: Int)
+
 /** A menu that is open, and where it comes from. For [entry], or for the whole folder. */
-private class OpenMenu(val from: Rect, val entry: Entry? = null, val isSorting: Boolean = false)
+private class OpenMenu(val from: Rect, val entry: Entry? = null, val isSorting: Boolean = false, val isEditing: Boolean = false)
 
 /** One folder of a PC, with everything that can be done with what is in it. */
 @Composable
@@ -216,11 +224,15 @@ fun FolderFilesScreen(folder: Entry, actions: FileActions) {
   var isInList by remember { mutableStateOf(true) }
   var hasFocus by remember { mutableStateOf(false) }
   /** Where the selection has to go in a list that has changed. When what had it disappears, Android hands it to just any other. */
-  var wish by remember { mutableStateOf<Pair<String?, Int>?>(null) }
+  var wish by remember { mutableStateOf<Wish?>(null) }
+  /** What [changes] was when the list was made. */
+  var listedAt by remember { mutableIntStateOf(-1) }
   LaunchedEffect(changes, tries) {
+    val now = changes
     val next = explorer.list(folder)
-    if (wish == null && isInList && lastId != null && next.entries != listing?.entries) wish = lastId to lastAt
+    if (wish == null && isInList && lastId != null && next.entries != listing?.entries) wish = Wish(lastId, lastAt, now)
     listing = next
+    listedAt = now
   }
 
   val toOpen by explorer.toOpen.collectAsStateWithLifecycle()
@@ -297,20 +309,27 @@ fun FolderFilesScreen(folder: Entry, actions: FileActions) {
   text?.let { TextScreen(it) { text = null }; return }
 
   val grid = rememberLazyGridState()
-  LaunchedEffect(shown, isInList, menu == null, asked == null) {
+  LaunchedEffect(shown, listedAt, isInList, menu == null, asked == null) {
     if (shown.isEmpty() || menu != null || asked != null) return@LaunchedEffect
     val wanted = wish
-    if (wanted != null) {
-      // By then Android has done that.
-      repeat(2) { withFrameNanos {} }
+    // The list with it is still on its way.
+    if (wanted != null && listedAt < wanted.since) return@LaunchedEffect
+    if (!needsFocus() || wanted == null && (!isInList || hasFocus)) {
       wish = null
-      lastAt = shown.indexOfFirst { it.id == wanted.first }.let { if (it >= 0) it else wanted.second.coerceIn(shown.indices) }
-      lastId = shown[lastAt].id
+      return@LaunchedEffect
     }
-    if (!needsFocus() || wanted == null && (!isInList || hasFocus)) return@LaunchedEffect
-    if (grid.layoutInfo.visibleItemsInfo.none { it.index == place() }) grid.scrollToItem(place())
-    withFrameNanos {}
-    runCatching { target.requestFocus() }
+    val at = if (wanted == null) place() else shown.indexOfFirst { it.id == wanted.id }.let { if (it >= 0) it else wanted.at.coerceIn(shown.indices) }
+    // Android may hand the selection to another at any moment while the list changes, so it takes more than one attempt.
+    for (attempt in 1..8) {
+      lastId = shown[at].id
+      lastAt = at
+      if (grid.layoutInfo.visibleItemsInfo.none { it.index == at }) grid.scrollToItem(at)
+      withFrameNanos {}
+      runCatching { target.requestFocus() }
+      withFrameNanos {}
+      if (attempt > 2 && hasFocus && lastId == shown[at].id) break
+    }
+    wish = null
   }
   val isEmpty = listing != null && shown.isEmpty() && query == null
   LaunchedEffect(isEmpty) { if (isEmpty && needsFocus()) runCatching { more.requestFocus() } }
@@ -355,6 +374,7 @@ fun FolderFilesScreen(folder: Entry, actions: FileActions) {
               PillButton("Move", { hold(chosen, isMove = true) }, icon = Icons.Move)
               PillButton("Delete", { unlessBusy { asked = Asked.Delete(chosen) } }, icon = Icons.Trash)
               PillButton("Save on this device", { save(chosen); picked = null }, icon = Icons.Torrent)
+              if (chosen.size > 1 && chosen.all { it.kind == Kind.Video }) PillButton("Join", { unlessBusy { asked = Asked.Join(chosen) } }, icon = Icons.Film)
               PillButton("Details", { asked = Asked.Details(chosen) })
             }
             if (chosen.size < shown.size) PillButton("All", { picked = shown.map { it.id }.toSet() })
@@ -425,10 +445,20 @@ fun FolderFilesScreen(folder: Entry, actions: FileActions) {
             val isNow = order == explorer.order
             Choice(order.label, if (!isNow) "" else if (explorer.isDown) order.down else order.up, isChosen = isNow) { explorer.sortBy(order) }
           }
+          lastMenu.isEditing -> lastMenu.entry?.let { entry ->
+            listOf(
+              Choice("Convert", "To another format, or smaller") { close(); unlessBusy { asked = Asked.Convert(entry) } },
+              Choice("Extract the sound", "As a file for any music player") { close(); unlessBusy { explorer.edit(entry, Edit.Sound) } },
+              Choice("Split", "Into parts, or cut out a piece") { close(); unlessBusy { asked = Asked.Split(entry) } },
+              Choice("Remove noise", "Grain in the picture, hiss in the sound") { close(); unlessBusy { asked = Asked.Clean(entry) } },
+              Choice("Join with others", "Pick them, then press Join") { close(); picked = setOf(entry.id) },
+            )
+          }.orEmpty()
           else -> lastMenu.entry?.let { entry ->
             listOfNotNull(
               Choice("Open") { close(); open(entry) },
               actions.onPlayWith?.takeIf { entry.kind == Kind.Video }?.let { playWith -> Choice("Play with…") { close(); playWith(videoOf(entry)) } },
+              Choice("Edit the video") { menu = OpenMenu(lastMenu.from, entry, isEditing = true) }.takeIf { entry.kind == Kind.Video },
               Choice("Open in another app") { close(); unlessBusy { explorer.openElsewhere(entry) } }.takeIf { !entry.isFolder && entry.kind != Kind.Video && !entry.opensElsewhere },
               Choice("Copy") { close(); hold(listOf(entry), isMove = false) },
               Choice("Move") { close(); hold(listOf(entry), isMove = true) },
@@ -463,12 +493,16 @@ fun FolderFilesScreen(folder: Entry, actions: FileActions) {
 
   when (val now = asked) {
     null -> {}
-    is Asked.NewFolder -> NameQuestion(Icons.NewFolder, "New folder", "", "Create", { name -> explorer.createFolder(folder, name).also { if (it == null) wish = "${folder.share}\\${childOf(folder.path, name)}" to 0 } }) { asked = null }
+    is Asked.NewFolder -> NameQuestion(Icons.NewFolder, "New folder", "", "Create", { name -> explorer.createFolder(folder, name).also { if (it == null) wish = Wish("${folder.share}\\${childOf(folder.path, name)}", 0, explorer.changes.value) } }) { asked = null }
     is Asked.Rename -> NameQuestion(now.entry.sign, "Rename", now.entry.name, "Rename", { name ->
-      explorer.rename(now.entry, name).also { if (it == null) wish = "${now.entry.share}\\${childOf(now.entry.folder, name)}" to lastAt }
+      explorer.rename(now.entry, name).also { if (it == null) wish = Wish("${now.entry.share}\\${childOf(now.entry.folder, name)}", lastAt, explorer.changes.value) }
     }) { asked = null }
     is Asked.Delete -> DeleteQuestion(now.entries, { explorer.delete(it, now.entries); asked = null; picked = null }) { asked = null }
     is Asked.Details -> DetailsQuestion(now.entries) { asked = null }
+    is Asked.Convert -> ConvertQuestion(now.entry, { explorer.edit(now.entry, it); asked = null }) { asked = null }
+    is Asked.Split -> SplitQuestion(now.entry, { explorer.edit(now.entry, it); asked = null }) { asked = null }
+    is Asked.Clean -> CleanQuestion(now.entry, { explorer.edit(now.entry, it); asked = null }) { asked = null }
+    is Asked.Join -> JoinQuestion(now.entries, { explorer.join(it); asked = null; picked = null }) { asked = null }
     is Asked.Clashes -> ClashQuestion(now.names, placeOf(folder), now.held.isMove, { explorer.put(now.held, folder, it); asked = null }) { asked = null }
   }
 }

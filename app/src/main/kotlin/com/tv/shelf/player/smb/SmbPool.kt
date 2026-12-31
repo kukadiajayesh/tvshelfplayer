@@ -182,12 +182,11 @@ class SmbPool(private val config: PcConfig) : RemoteFiles, ErasableFiles, Closea
 
   /** A file that was not there before, open for writing. */
   class NewFile(private val file: File) : Closeable {
-    private var at = 0L
-    fun write(bytes: ByteArray, count: Int) {
+    fun write(bytes: ByteArray, count: Int, at: Long) {
       var done = 0
       while (done < count) done += file.write(bytes, at + done, done, count - done).toInt()
-      at += count
     }
+    fun cutAt(size: Long) = file.setLength(size)
     override fun close() = file.close()
   }
   fun create(share: String, path: String) = NewFile(openNew(share, path))

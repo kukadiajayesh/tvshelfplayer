@@ -133,6 +133,16 @@ class Carrier(private val disk: Disk, private val onFile: (String) -> Unit = {},
     return free
   }
 
+  /** Makes a new file with whatever [write] puts into it, which returns how much that is. Returns the name it got. */
+  fun make(name: String, toShare: String, toFolder: String, write: (Target) -> Long): String {
+    onFile(name)
+    val there = names(toShare, toFolder)
+    val free = freeName(name, isFolder = false) { it.lowercase() in there }
+    arrive(name, toShare, childOf(toFolder, free), isReplaced = false) { half, count -> count(disk.create(toShare, half).use(write)) }
+    result = result.copy(files = result.files + 1)
+    return free
+  }
+
   private fun arrive(name: String, toShare: String, to: String, isReplaced: Boolean, write: (half: String, count: (Long) -> Unit) -> Unit) {
     val half = "$to$HALF"
     // Left over from a time when the connection was lost.

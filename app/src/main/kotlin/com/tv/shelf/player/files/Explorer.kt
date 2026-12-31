@@ -3,6 +3,7 @@ package com.tv.shelf.player.files
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,13 +12,20 @@ import com.tv.shelf.player.data.LibraryRepository
 import com.tv.shelf.player.data.PcConfig
 import com.tv.shelf.player.data.ProgressStore
 import com.tv.shelf.player.data.Video
+import com.tv.shelf.player.edit.Edit
+import com.tv.shelf.player.edit.Editor
+import com.tv.shelf.player.edit.Facts
+import com.tv.shelf.player.edit.PcOutput
+import com.tv.shelf.player.gdrive.GoogleDrive
 import com.tv.shelf.player.photos.Gallery
+import com.tv.shelf.player.player.VideoDataSource
 import com.tv.shelf.player.smb.Doomed
 import com.tv.shelf.player.smb.DoomedFile
 import com.tv.shelf.player.smb.Eraser
 import com.tv.shelf.player.smb.NotDeletable
 import com.tv.shelf.player.smb.PartlyDeleted
 import com.tv.shelf.player.torrent.TorrentSource
+import com.tv.shelf.player.torrent.Torrents
 import com.tv.shelf.player.ui.formatSize
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -48,25 +56,29 @@ class DriveRoom(val drive: Entry, val room: Room?)
 class Held(val entries: List<Entry>, val isMove: Boolean)
 
 enum class Task(val doing: String, val done: String) {
-  Copy("Copying", "copied"), Move("Moving", "moved"), Delete("Deleting", "deleted"), Save("Saving", "saved"), Send("Sending", "sent"), Open("Getting", "ready")
+  Copy("Copying", "copied"), Move("Moving", "moved"), Delete("Deleting", "deleted"), Save("Saving", "saved"), Send("Sending", "sent"), Open("Getting", "ready"),
+  Convert("Converting", "converted"), Sound("Taking the sound out", "made"), Split("Splitting", "made"), Join("Joining", "made"), Clean("Removing noise", "made")
 }
 
 /** Something that takes a while. It goes on when the viewer looks at something else. [end] says how it went once it is over. */
 data class Work(
   val task: Task, val files: Int = 0, val filesDone: Int = 0, val bytes: Long = 0, val bytesDone: Long = 0, val current: String = "",
+  /** How much of the current file is done, for what is not counted in bytes. */
+  val share: Float? = null,
   val isStopping: Boolean = false, val end: String? = null, val isProblem: Boolean = false,
 ) {
   /** Null while nobody knows yet how much there is to do. */
-  val fraction: Float? get() = if (bytes > 0) (bytesDone.toFloat() / bytes).coerceIn(0f, 1f) else if (files > 0) (filesDone.toFloat() / files).coerceIn(0f, 1f) else null
+  val fraction: Float? get() = if (share != null) ((filesDone + share) / maxOf(files, 1)).coerceIn(0f, 1f) else if (bytes > 0) (bytesDone.toFloat() / bytes).coerceIn(0f, 1f) else if (files > 0) (filesDone.toFloat() / files).coerceIn(0f, 1f) else null
 }
 
 /** The beginning of a text file, or all of it. */
 class TextFile(val text: String, val isCut: Boolean)
 
 /** Everything the file explorer can do. One thing at a time is copied, moved, deleted or saved. */
-class Explorer(private val context: Context, private val library: LibraryRepository, private val progress: ProgressStore, private val gallery: Gallery, private val scope: CoroutineScope) {
+class Explorer(private val context: Context, private val library: LibraryRepository, private val progress: ProgressStore, private val gallery: Gallery, private val drive: GoogleDrive, private val torrents: Torrents, private val scope: CoroutineScope) {
   private val disk: Disk = Disks(library::pool)
   private val device = DeviceFiles(context)
+  private val editor by lazy { Editor(context, VideoDataSource.Factory(library::open, drive, torrents)) }
   private val saved = context.getSharedPreferences("files", Context.MODE_PRIVATE)
 
   // How the viewer wants to see the folders.
@@ -281,7 +293,12 @@ class Explorer(private val context: Context, private val library: LibraryReposit
       } catch (e: IOException) {
         why(e, share) + tally.soFar() to true
       } catch (e: SecurityException) {
+        Log.w("Explorer", e)
         "This device does not allow that." to true
+      } catch (e: RuntimeException) {
+        // From a library that did not expect this. The viewer must not wait forever for it.
+        Log.w("Explorer", e)
+        "That did not work.${tally.soFar()}" to true
       }
       changed(tally.places)
       mutableWork.update { it?.copy(end = text, isProblem = isProblem) }
@@ -309,7 +326,11 @@ class Explorer(private val context: Context, private val library: LibraryReposit
       check()
       mutableWork.update { it?.copy(bytesDone = it.bytesDone + count) }
     }
-    fun fileDone() = mutableWork.update { it?.copy(filesDone = it.filesDone + 1) }
+    fun fileDone() = mutableWork.update { it?.copy(filesDone = it.filesDone + 1, share = if (it.share == null) null else 0f) }
+    fun share(done: Float?) {
+      check()
+      if (done != null) mutableWork.update { it?.copy(share = done) }
+    }
     fun soFar() = mutableWork.value?.let { if (it.filesDone == 0) "" else " ${fileCount(it.filesDone)} ${if (it.filesDone == 1) "was" else "were"} ${it.task.done} before that." }.orEmpty()
   }
 
@@ -388,10 +409,7 @@ class Explorer(private val context: Context, private val library: LibraryReposit
       if (entry.isFolder) return load.content.forEach { save(it, listOf(folder, entry.name).filter { part -> part.isNotEmpty() }.joinToString("/")) }
       file(entry.name)
       disk.read(entry.share, entry.path).use { source ->
-        device.save(folder, entry.name) { target -> pump(source, object : Target {
-          override fun write(bytes: ByteArray, count: Int) = target.write(bytes, 0, count)
-          override fun close() {}
-        }, ::bytes) }
+        device.save(folder, entry.name) { target -> pump(source, StreamTarget(target), ::bytes) }
       }
       fileDone()
     }
@@ -419,13 +437,63 @@ class Explorer(private val context: Context, private val library: LibraryReposit
     val place = device.placeToOpen(entry.name)
     if (entry.sizeBytes > device.cacheFreeBytes) throw NotPossible("There is not enough room on this device for ${formatSize(entry.sizeBytes)}.")
     disk.read(entry.share, entry.path).use { source ->
-      place.outputStream().use { target -> pump(source, object : Target {
-        override fun write(bytes: ByteArray, count: Int) = target.write(bytes, 0, count)
-        override fun close() {}
-      }, ::bytes) }
+      place.outputStream().use { target -> pump(source, StreamTarget(target), ::bytes) }
     }
     toOpen.value = device.openWith(place)
     ""
+  }
+
+  /** What is known about the picture and the sound of a video. */
+  suspend fun facts(entry: Entry): Result<Facts> = attempt(entry.share) { editor.look(videoOf(entry)).facts }
+
+  private fun videoOf(entry: Entry) = videosIn(listOf(entry)).single()
+
+  /** Makes something new out of the video [entry], and puts it beside it. The video itself stays as it is. */
+  fun edit(entry: Entry, edit: Edit) = start(
+    when (edit) {
+      is Edit.Convert -> Task.Convert
+      Edit.Sound -> Task.Sound
+      is Edit.Split -> Task.Split
+      is Edit.Clean -> Task.Clean
+    }, entry.share,
+  ) {
+    file(entry.name)
+    val source = editor.look(videoOf(entry))
+    val base = entry.name.substringBeforeLast('.')
+    var note: String? = null
+    when (edit) {
+      is Edit.Convert -> "“${make("$base.mp4", entry) { note = editor.convert(source, edit, it, ::share) }}” is ready."
+      Edit.Sound -> "“${make("$base.m4a", entry) { editor.sound(source, it, ::share) }}” is ready."
+      is Edit.Clean -> "“${make("$base (clean).mp4", entry) { editor.clean(source, edit, it, ::share) }}” is ready."
+      is Edit.Split -> {
+        total(edit.parts.size, 0)
+        edit.parts.forEachIndexed { index, part -> make(if (edit.parts.size == 1) "$base (piece).mp4" else "$base (part ${index + 1}).mp4", entry) { editor.part(source, part, it, ::share) } }
+        if (edit.parts.size == 1) "The piece is ready." else "${edit.parts.size} parts are ready."
+      }
+    } + (note?.let { " $it" } ?: "")
+  }
+
+  /** Puts [entries], which are all videos, one after the other into a new one beside the first. */
+  fun join(entries: List<Entry>) = start(Task.Join, entries.first().share) {
+    val sources = entries.map {
+      file(it.name)
+      editor.look(videoOf(it))
+    }
+    "“${make("${entries.first().name.substringBeforeLast('.')} (joined).mp4", entries.first()) { editor.join(sources, it, ::share) }}” is ready."
+  }
+
+  /** Returns the name that was free for it. */
+  private fun Tally.make(name: String, beside: Entry, write: (PcOutput) -> Unit): String {
+    if (childOf(beside.folder, name).let { Entry(beside.share, it, isFolder = false).isProtected }) throw NotPossible(PROTECTED)
+    places += beside.share to beside.folder
+    val made = Carrier(disk, onFile = ::file).make(name, beside.share, beside.folder) { target ->
+      val output = PcOutput(target)
+      write(output)
+      output.close()
+      output.size
+    }
+    fileDone()
+    return made
   }
 
   private companion object {

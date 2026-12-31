@@ -9,13 +9,22 @@ import com.tv.shelf.player.smb.rethrowIfInterrupted
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 
 /** How much a drive holds. */
 data class Room(val freeBytes: Long, val totalBytes: Long)
 
 /** Somewhere to write a new file. */
 interface Target : Closeable {
-  fun write(bytes: ByteArray, count: Int)
+  /** Writes the first [count] of [bytes] at a place in the file. */
+  fun write(bytes: ByteArray, count: Int, at: Long)
+  fun cutAt(size: Long): Unit = throw UnsupportedOperationException()
+}
+
+/** Goes only one way. */
+class StreamTarget(private val stream: OutputStream) : Target {
+  override fun write(bytes: ByteArray, count: Int, at: Long) = stream.write(bytes, 0, count)
+  override fun close() = stream.close()
 }
 
 /** What the file explorer needs of the PCs. An interface so that it can be tested without one. All calls block, and nothing is ever replaced unless they say so. */
@@ -55,7 +64,8 @@ class Disks(private val poolOf: (pcId: String) -> SmbPool) : Disk {
   override fun read(share: String, path: String): InputStream = on(share) { read(it, path) }
   override fun create(share: String, path: String): Target = on(share) { create(it, path) }.let { file ->
     object : Target {
-      override fun write(bytes: ByteArray, count: Int) = on(share) { file.write(bytes, count) }
+      override fun write(bytes: ByteArray, count: Int, at: Long) = on(share) { file.write(bytes, count, at) }
+      override fun cutAt(size: Long) = on(share) { file.cutAt(size) }
       override fun close() = on(share) { file.close() }
     }
   }
@@ -90,10 +100,12 @@ class Disks(private val poolOf: (pcId: String) -> SmbPool) : Disk {
 /** Sends everything from [source] to [target]. */
 fun pump(source: InputStream, target: Target, onBytes: (Long) -> Unit) {
   val buffer = ByteArray(SmbPool.MAX_READ)
+  var at = 0L
   while (true) {
     val count = source.read(buffer)
     if (count < 0) return
-    target.write(buffer, count)
+    target.write(buffer, count, at)
+    at += count
     onBytes(count.toLong())
   }
 }

@@ -19,6 +19,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 - **Plays torrents** while they are still downloading, from a magnet link or a `.torrent` file, or keeps them on a list to watch later.
 - **Plays in other apps** such as VLC, if you prefer.
 - **Explores all files** on the drives your PCs share: open, copy, move, rename and delete them, make folders, search, and save them on the device or add files from it.
+- **Edits videos** in the file explorer: convert them to H.264 or H.265 and to a smaller picture, extract the sound, split them, join several, and remove noise from picture and sound. The new video lies beside the old one, which stays as it is.
 - **Shows your photos** from the PCs as albums, with a slideshow, and the ones you pick from Google Photos.
 
 ### The player
@@ -92,12 +93,13 @@ For Google Photos, also turn on the **Google Photos Picker API** in the same pro
 - **Copying** from one drive to another on the same PC happens on the PC. Between two PCs it goes through your device, so a cable is faster than Wi-Fi. A file only gets its name once it is complete, so nothing is lost if you stop it.
 - **Torrents** are also shared with others while you watch, and they can see the address of your network. The video is deleted from the device when you leave the page. It needs as much free space as the video is large. On a TV the easiest way is to put the `.torrent` file in the Downloads folder of a PC. Only open what you are allowed to watch.
 - **Glass** comes in two kinds, in **Settings > Kind of glass**: frosted, which blurs what is behind a panel, and liquid, which is clearer and bends it deep into the edges. Frosted glass needs Android 12, liquid glass Android 13. Devices that advise against it, as many TVs do, get solid panels. **Settings > Glass effects** turns it on anyway.
+- **Editing videos** happens on your device, which reads from the PC and writes back to it, and needs no room for that. Splitting, extracting AAC sound and joining parts of the same video only copy, which is quick and loses nothing. Whatever needs a new picture can take as long as the video is, or longer, on a TV above all. Only the first sound track is kept, no subtitles from inside the video, and HDR becomes a normal picture.
 - **The software decoder** is slow. Use it for videos with wrong colors or a broken picture.
 - The release build is signed with the debug key. Replace it before publishing the app.
 
 ## Development
 
-Kotlin and Jetpack Compose, with Media3 for playing, smbj for Windows file sharing and libtorrent4j for torrents.
+Kotlin and Jetpack Compose, with Media3 for playing and editing videos, smbj for Windows file sharing and libtorrent4j for torrents.
 
 | Folder in `app/src/main/kotlin/com/tv/shelf/player` | What is in it |
 |---|---|
@@ -106,6 +108,7 @@ Kotlin and Jetpack Compose, with Media3 for playing, smbj for Windows file shari
 | `data` | The library, films and series, progress, settings |
 | `smb` | Reading and deleting files on a PC |
 | `files` | The file explorer: copying, moving, saving |
+| `edit` | Converting, splitting, joining and cleaning videos |
 | `gdrive` | Google sign-in and Google Drive |
 | `photos` | The photo gallery and Google Photos |
 | `movies` | TMDB, Gemini and search |

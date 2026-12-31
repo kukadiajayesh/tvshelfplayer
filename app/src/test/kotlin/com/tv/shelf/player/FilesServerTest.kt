@@ -54,7 +54,7 @@ class FilesServerTest {
   private val big = ByteArray(40_000_003).also(Random(1)::nextBytes)
   private fun write(share: String, path: String, bytes: ByteArray) = disk.create(share, path).use { target ->
     var at = 0
-    while (at < bytes.size) bytes.copyOfRange(at, minOf(at + 1_000_000, bytes.size)).let { target.write(it, it.size); at += it.size }
+    while (at < bytes.size) bytes.copyOfRange(at, minOf(at + 1_000_000, bytes.size)).let { target.write(it, it.size, at.toLong()); at += it.size }
   }
   private fun read(share: String, path: String) = disk.read(share, path).use { it.readBytes() }
   private fun entry(share: String, path: String) = Entry.of(share, path.substringBeforeLast('\\', ""), disk.find(share, path)!!)

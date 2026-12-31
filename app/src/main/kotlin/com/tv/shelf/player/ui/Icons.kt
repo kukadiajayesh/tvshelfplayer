@@ -32,6 +32,7 @@ object Icons {
   val Forward = icon("M9 5.5l6.5 6.5L9 18.5")
   val Back = icon("M15 5.5L8.5 12l6.500 6.500")
   val Down = icon("M5.5 9l6.5 6.5L18.5 9")
+  val Up = icon("M5.5 15.500l6.500-6.500 6.500 6.500")
   val Plus = icon("M12 5v14M5 12h14")
   val Alert = icon("M20.500 12a8.500 8.500 0 1 1-17 0 8.500 8.500 0 0 1 17 0M12 7.500V13M12 16.400v.2")
   val Glass = icon("M12 3.5c3.6 4 6 7 6 10.200a6 6 0 0 1-12 0c0-3.200 2.400-6.200 6-10.200zM9 14a3 3 0 0 0 3 3")

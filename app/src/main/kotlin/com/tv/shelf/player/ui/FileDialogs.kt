@@ -53,7 +53,7 @@ import kotlinx.coroutines.launch
 
 /** A question over everything else. */
 @Composable
-private fun Question(icon: ImageVector, title: String, onClose: () -> Unit, isAlarm: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+internal fun Question(icon: ImageVector, title: String, onClose: () -> Unit, isAlarm: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
   Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false)) {
     // OK is often still held down from asking for this. Its repeats are not meant for the button that is selected now.
     Box(Modifier.onPreviewKeyEvent { it.isOk && it.nativeKeyEvent.repeatCount > 0 }.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).imePadding().padding(horizontal = EdgeH, vertical = EdgeTop), contentAlignment = Alignment.Center) {
@@ -71,11 +71,11 @@ private fun Question(icon: ImageVector, title: String, onClose: () -> Unit, isAl
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Answers(content: @Composable () -> Unit) =
+internal fun Answers(content: @Composable () -> Unit) =
   FlowRow(Modifier.padding(top = 24.dp), Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(12.dp)) { content() }
 
 @Composable
-private fun Trouble(text: String?) {
+internal fun Trouble(text: String?) {
   if (text != null) Text(text, Modifier.padding(top = 12.dp), style = Type.Body, color = Alarm, textAlign = TextAlign.Center)
 }
 

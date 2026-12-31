@@ -160,7 +160,7 @@ fun WorkBar(work: Work, modifier: Modifier = Modifier) {
         val fraction = work.fraction
         val count = if (work.files > 1) " ${(work.filesDone + 1).coerceAtMost(work.files)} of ${fileCount(work.files)}" else ""
         Text(
-          if (work.isStopping) "Stopping…" else "${work.task.doing}$count" + if (work.bytes > 0) ", ${formatSize(work.bytesDone.coerceAtMost(work.bytes))} of ${formatSize(work.bytes)}" else "",
+          if (work.isStopping) "Stopping…" else "${work.task.doing}$count" + if (work.share != null) ", ${((fraction ?: 0f) * 100).toInt()}%" else if (work.bytes > 0) ", ${formatSize(work.bytesDone.coerceAtMost(work.bytes))} of ${formatSize(work.bytes)}" else "",
           style = Type.Button, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Text(work.current, Modifier.padding(top = 2.dp), style = Type.Note, color = Quiet, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
