@@ -41,6 +41,7 @@ import com.tv.shelf.player.player.PlayerActivity
 import com.tv.shelf.player.ui.APP_NAME
 import com.tv.shelf.player.ui.Ambience
 import com.tv.shelf.player.ui.ConnectionScreen
+import com.tv.shelf.player.ui.DeleteDialog
 import com.tv.shelf.player.ui.DriveScreen
 import com.tv.shelf.player.ui.FolderScreen
 import com.tv.shelf.player.ui.FilmScreen
@@ -48,6 +49,7 @@ import com.tv.shelf.player.ui.HomeActions
 import com.tv.shelf.player.ui.HomeScreen
 import com.tv.shelf.player.ui.LocalAmbience
 import com.tv.shelf.player.ui.LocalBack
+import com.tv.shelf.player.ui.LocalDelete
 import com.tv.shelf.player.ui.LocalLayout
 import com.tv.shelf.player.ui.LocalMovies
 import com.tv.shelf.player.ui.PlayActions
@@ -55,6 +57,7 @@ import com.tv.shelf.player.ui.PlayersScreen
 import com.tv.shelf.player.ui.SearchScreen
 import com.tv.shelf.player.ui.SeriesScreen
 import com.tv.shelf.player.ui.SettingsScreen
+import com.tv.shelf.player.ui.ToDelete
 import com.tv.shelf.player.ui.TvShelfPlayerTheme
 import com.tv.shelf.player.ui.currentLayout
 import com.tv.shelf.player.ui.isTv
@@ -154,6 +157,9 @@ private fun Screens() {
   fun openFilm(video: Video) = if (all.isFilm(video)) open(FILM + video.id) else play(video)
   BackHandler(enabled = stack.isNotEmpty()) { back() }
 
+  var toDelete by remember { mutableStateOf<ToDelete?>(null) }
+  toDelete?.let { DeleteDialog(it) { toDelete = null } }
+
   val screen = stack.lastOrNull() ?: HOME
   // Android hands the focus of a screen that disappears to the next one before its cards can notice,
   // and the focused card would not look focused. A frame in between leaves nothing to hand over.
@@ -163,7 +169,7 @@ private fun Screens() {
       value = true
     }
   }
-  if (isReady) CompositionLocalProvider(LocalMovies provides movies, LocalBack provides ::back) { saved.SaveableStateProvider(screen) {
+  if (isReady) CompositionLocalProvider(LocalMovies provides movies, LocalBack provides ::back, LocalDelete provides { toDelete = it }) { saved.SaveableStateProvider(screen) {
     when (screen) {
       HOME -> HomeScreen(
         state, all, films, progress,

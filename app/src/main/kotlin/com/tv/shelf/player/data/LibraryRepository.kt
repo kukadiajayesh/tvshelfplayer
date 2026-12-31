@@ -1,7 +1,11 @@
 package com.tv.shelf.player.data
 
 import android.os.SystemClock
+import com.tv.shelf.player.smb.Doomed
 import com.tv.shelf.player.smb.DownloadsScanner
+import com.tv.shelf.player.smb.Eraser
+import com.tv.shelf.player.smb.NotDeletable
+import com.tv.shelf.player.smb.PartlyDeleted
 import com.tv.shelf.player.smb.FilesOfPc
 import com.tv.shelf.player.smb.SmbPool
 import com.tv.shelf.player.smb.apiStatus
@@ -30,6 +34,9 @@ import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+/** Why something was not deleted. After a partial one some of it is gone. */
+class DeleteProblem(val text: String, val isPartial: Boolean)
 
 data class LibraryState(
   val pcs: List<PcConfig>,
@@ -196,6 +203,67 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
       if (wasScanning) refresh()
     }
   }.await()
+
+  private fun eraser(share: String): Eraser {
+    val downloads = mutableState.value.drives.firstOrNull { it.share == share }?.downloads ?: throw NotDeletable("This drive is not in the library any more.")
+    val pool = pools[PcShare.pcId(share)] ?: throw NotDeletable("This PC was removed.")
+    return Eraser(pool, PcShare.name(share), downloads.path)
+  }
+
+  /** Finds out what deleting a video, or a folder with everything in it, would delete. */
+  suspend fun whatToDelete(video: Video?, folder: Folder?): Result<Doomed> = withContext(Dispatchers.IO) {
+    val share = video?.share ?: folder!!.share
+    try {
+      val found = runInterruptible { if (folder != null) eraser(share).folder(folder.path) else eraser(share).video(video!!) }
+      Result.success(found.copy(share = share))
+    } catch (e: IOException) {
+      Result.failure(NotDeletable(whyNotDeleted(e, share)))
+    }
+  }
+
+  /** Deletes it for good. Returns what went wrong, or null. Goes on when the caller is cancelled. */
+  suspend fun delete(doomed: Doomed): DeleteProblem? = scope.async {
+    changes.withLock {
+      var wasScanning = stopScan()
+      val problem = try {
+        withContext(Dispatchers.IO) { eraser(doomed.share).erase(doomed) }
+        null
+      } catch (e: PartlyDeleted) {
+        DeleteProblem("${if (e.count == 1) "1 file is" else "${e.count} files are"} gone, the rest is still there. ${whyNotDeleted(e.cause as IOException, doomed.share)}", isPartial = true)
+      } catch (e: IOException) {
+        DeleteProblem(whyNotDeleted(e, doomed.share), isPartial = false)
+      }
+      // One that began in the meantime may have seen what is gone now.
+      if (stopScan()) wasScanning = true
+      if (problem == null) {
+        mutableState.update { state -> state.copy(drives = state.drives.map { if (it.share == doomed.share) it.copy(downloads = it.downloads.without(doomed)) else it }) }
+        save()
+      }
+      if (wasScanning || problem != null) refresh()
+      problem
+    }
+  }.await()
+
+  /** Returns whether there was one going on. */
+  private suspend fun stopScan(): Boolean {
+    val wasScanning = scan?.isActive == true
+    scan?.cancelAndJoin()
+    mutableState.update { it.copy(isScanning = false) }
+    return wasScanning
+  }
+
+  private fun whyNotDeleted(e: IOException, share: String): String {
+    val pc = mutableState.value.pcs.firstOrNull { it.id == PcShare.pcId(share) }?.label ?: "The PC"
+    return when (val status = e.apiStatus()) {
+      null -> if (e is NotDeletable) e.message!! else "$pc is not answering."
+      NtStatus.STATUS_ACCESS_DENIED -> "$pc does not let this account delete here. On the PC, open Advanced Sharing for the drive, then Permissions, and tick “Change”."
+      NtStatus.STATUS_SHARING_VIOLATION, NtStatus.STATUS_DELETE_PENDING -> "Something is using it, on $pc or on another device. Close it there and try again."
+      NtStatus.STATUS_CANNOT_DELETE -> "It is write-protected on $pc."
+      NtStatus.STATUS_DIRECTORY_NOT_EMPTY -> "The folder is not empty yet. Something in it is still in use, or was added in the meantime."
+      NtStatus.STATUS_OBJECT_NAME_NOT_FOUND, NtStatus.STATUS_OBJECT_PATH_NOT_FOUND -> "It is not there any more."
+      else -> "$pc answered with an error (${status.name})."
+    }
+  }
 
   private suspend fun save() = withContext(Dispatchers.IO) { mutableState.value.let { saved.save(ownerOf(it.pcs), it.drives) } }
 

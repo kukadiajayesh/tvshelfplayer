@@ -33,6 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -141,6 +143,8 @@ private fun FilmPager(home: HomeContent, featured: Featured, actions: HomeAction
   val movies = LocalMovies.current
   val scope = rememberCoroutineScope()
   LaunchedEffect(pager.settledPage) { featured.films.getOrNull(pager.settledPage)?.let(featured::show) }
+  // Not from here: the pager starting to move pauses this, and that would stop it again.
+  AutoAdvance(featured, pager.isScrollInProgress) { scope.launch { pager.animateScrollToPage((pager.settledPage + 1) % featured.films.size, animationSpec = settling()) } }
   Box(Modifier.fillMaxWidth().height(height)) {
     HorizontalPager(pager, Modifier.fillMaxSize(), flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = settling()), key = { featured.films.getOrNull(it)?.id ?: it }) { page ->
       val film = featured.films.getOrNull(page) ?: return@HorizontalPager
@@ -163,9 +167,9 @@ private fun FilmPager(home: HomeContent, featured: Featured, actions: HomeAction
     if (featured.films.size > 1) Row(Modifier.align(Alignment.BottomCenter).clearAndSetSemantics {}) {
       repeat(featured.films.size) { index ->
         val isCurrent = pager.targetPage == index
-        val width by animateDpAsState(if (isCurrent) 22.dp else 7.dp, settling(), label = "dot")
+        val width by animateDpAsState(if (isCurrent) 28.dp else 7.dp, settling(), label = "dot")
         Box(Modifier.size(width + 13.dp, 32.dp).clickable(null, indication = null) { scope.launch { pager.animateScrollToPage(index, animationSpec = settling()) } }, contentAlignment = Alignment.Center) {
-          Box(Modifier.size(width, 7.dp).background(Color.White.copy(alpha = if (isCurrent) 1f else 0.5f), CircleShape))
+          Box(Modifier.size(width, 7.dp).drawBehind { drawElapsed(featured, isCurrent, Offset.Zero, size) })
         }
       }
     }

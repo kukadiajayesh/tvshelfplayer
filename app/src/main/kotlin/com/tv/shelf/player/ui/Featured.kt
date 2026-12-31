@@ -1,5 +1,6 @@
 package com.tv.shelf.player.ui
 
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,14 +12,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -29,8 +36,11 @@ import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.movies.ArtSize
 import com.tv.shelf.player.movies.MovieInfo
 import com.tv.shelf.player.movies.infoKey
+import kotlinx.coroutines.delay
 
 private const val MAX_FILMS = 5
+private const val FILM_MS = 8_000L
+private const val STEPS = 100
 
 /** The newest films, shown large. Kept outside the list, so scrolling away and back changes nothing. */
 class Featured(val all: List<Video>) {
@@ -38,6 +48,8 @@ class Featured(val all: List<Video>) {
   /** The films whose picture came from TMDB, with its address there. */
   private val art = mutableMapOf<String, String>()
   private var currentId by mutableStateOf<String?>(null)
+  /** How much of its time the current film has had, from 0 to 1. Only read while drawing. */
+  var elapsed by mutableFloatStateOf(0f)
 
   /** Only films with a picture, because that is most of it. Until the first is ready, one without. */
   val films: List<Video> get() = all.filter { it.id in pictures }.take(MAX_FILMS).ifEmpty { all.take(1) }
@@ -67,6 +79,34 @@ class Featured(val all: List<Video>) {
       if (film.id in pictures) filled++
     }
   }
+}
+
+/** Calls [onNext] when the current film has been there long enough. Every change of film, by whomever, starts the time again. */
+@Composable
+fun AutoAdvance(featured: Featured, isPaused: Boolean, onNext: () -> Unit) {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  val next by rememberUpdatedState(onNext)
+  val isRunning = !isPaused && featured.films.size > 1
+  LaunchedEffect(featured, featured.current?.id, isRunning, lifecycle) {
+    featured.elapsed = 0f
+    // Whoever has switched off animations does not want things to move by themselves.
+    if (!isRunning || !ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      // In steps of about a pixel. Drawing every frame would keep a slow TV busy for nothing.
+      for (step in 1..STEPS) {
+        delay(FILM_MS / STEPS)
+        featured.elapsed = step / STEPS.toFloat()
+      }
+      next()
+    }
+  }
+}
+
+/** Fills up while the film [isCurrent]: white over a paler line. */
+fun DrawScope.drawElapsed(featured: Featured, isCurrent: Boolean, topLeft: Offset, size: Size) {
+  val round = CornerRadius(size.height / 2)
+  drawRoundRect(Color.White.copy(alpha = 0.5f), topLeft, size, round)
+  if (isCurrent && featured.elapsed > 0f) drawRoundRect(Color.White, topLeft, size.copy(width = (size.width * featured.elapsed).coerceAtLeast(size.height)), round)
 }
 
 @Composable

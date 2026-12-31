@@ -20,6 +20,7 @@ import com.tv.shelf.player.movies.Subjects
 import com.tv.shelf.player.movies.TitleStore
 import com.tv.shelf.player.movies.Tmdb
 import com.tv.shelf.player.player.OtherPlayers
+import com.tv.shelf.player.ui.GlassChoice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +53,7 @@ class TvShelfPlayerApp : Application() {
   }
   val thumbnails by lazy { ThumbnailLoader(cacheDir.resolve("stills"), drive) { share, path -> library.open(share, path) } }
 
+  val glass by lazy { GlassChoice(getSharedPreferences("looks", MODE_PRIVATE)) }
   val otherPlayers by lazy { OtherPlayers(this, { share, path -> library.open(share, path) }, drive) }
   /** Whether the viewer sees the collection now, and not a player or another app. */
   @Volatile var isInFront = false

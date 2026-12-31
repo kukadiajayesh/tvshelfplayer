@@ -18,6 +18,7 @@ val Night = Color(0xFF0A0B0E)
 /** For what is said beside the main thing. */
 val Quiet = Color.White.copy(alpha = 0.76f)
 val Alarm = Color(0xFFFFC2B8)
+val Gold = Color(0xFFF2B84B)
 
 /** Large text is set tighter and closer together than small text. */
 object Type {

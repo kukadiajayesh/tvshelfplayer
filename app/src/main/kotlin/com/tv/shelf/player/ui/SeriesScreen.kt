@@ -76,14 +76,17 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
   }
 
   @Composable
-  fun Facts(modifier: Modifier, isWide: Boolean) = About(info?.title ?: series.name, listOfNotNull(info?.year?.toString(), series.summary), info, modifier, isWide)
+  fun Facts(modifier: Modifier, isWide: Boolean) = Column(modifier) {
+    About(info?.title ?: series.name, listOfNotNull(info?.year?.toString(), series.summary), info, isWide = isWide)
+    if (sections[shown].videos.any { it.isDeletable }) DeleteHint("an episode", Modifier.padding(top = 10.dp))
+  }
 
   @Composable
   fun Card(index: Int, modifier: Modifier) {
     val video = sections[shown].videos[index]
     val at = all.progress(video, progress)
     // The size tells two files of the same episode apart.
-    VideoCard(video, at, { onVideo(video) }, modifier, sections[shown].titles[index], listOfNotNull(at?.status(), video.details).joinToString(" · "), corner = 13.dp)
+    VideoCard(video, at, { onVideo(video) }, modifier, sections[shown].titles[index], listOfNotNull(at?.status(), video.details).joinToString(" · "), corner = 13.dp, onHold = holdToDelete(video, "${info?.title ?: series.name}, ${sections[shown].name}: ${sections[shown].titles[index]}"))
   }
 
   if (LocalLayout.current.isNarrow) {

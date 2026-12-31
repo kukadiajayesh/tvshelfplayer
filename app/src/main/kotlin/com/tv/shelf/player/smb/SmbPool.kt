@@ -30,6 +30,8 @@ data class RemoteEntry(
   val sizeBytes: Long,
   val modifiedMillis: Long,
   val isHidden: Boolean = false,
+  /** Leads to another place. */
+  val isLink: Boolean = false,
 )
 
 /** The few SMB operations the app needs. An interface so the scanner can be tested without a PC. */
@@ -48,7 +50,7 @@ class FilesOfPc(private val pcId: String, private val files: RemoteFiles) : Remo
  * One signed-in connection to the PC, shared by scanning, thumbnails and playback.
  * It reconnects by itself, because PCs sleep and Wi-Fi drops. All calls block.
  */
-class SmbPool(private val config: PcConfig) : RemoteFiles, Closeable {
+class SmbPool(private val config: PcConfig) : RemoteFiles, ErasableFiles, Closeable {
   private val client = SMBClient(
     SmbConfig.builder()
       .withTimeout(20, TimeUnit.SECONDS)
@@ -66,11 +68,18 @@ class SmbPool(private val config: PcConfig) : RemoteFiles, Closeable {
     return pickDriveShares(shares.filter { it.type and SHARE_KIND_MASK == SHARE_KIND_DISK }.map { it.netName.trimEnd('\u0000') })
   }
 
-  override fun list(share: String, path: String): List<RemoteEntry> = withReconnect {
+  // Links can loop back to a parent folder; system entries are never the user's videos.
+  override fun list(share: String, path: String): List<RemoteEntry> = entries(share, path) { !it.has(FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT) && !it.has(FileAttributes.FILE_ATTRIBUTE_SYSTEM) }
+
+  override fun listAll(share: String, path: String): List<RemoteEntry> = entries(share, path) { true }
+
+  // Asked again after a lost connection they may find it gone already, see Eraser.
+  override fun deleteFile(share: String, path: String) = withReconnect { diskShare(share).rm(path) }
+  override fun deleteEmptyFolder(share: String, path: String) = withReconnect { diskShare(share).rmdir(path, false) }
+
+  private fun entries(share: String, path: String, isWanted: (attributes: Long) -> Boolean): List<RemoteEntry> = withReconnect {
     diskShare(share).list(path)
-      .filter { it.fileName != "." && it.fileName != ".." }
-      // Links can loop back to a parent folder; system entries are never the user's videos.
-      .filterNot { it.fileAttributes.has(FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT) || it.fileAttributes.has(FileAttributes.FILE_ATTRIBUTE_SYSTEM) }
+      .filter { it.fileName != "." && it.fileName != ".." && isWanted(it.fileAttributes) }
       .map {
         RemoteEntry(
           name = it.fileName,
@@ -78,6 +87,7 @@ class SmbPool(private val config: PcConfig) : RemoteFiles, Closeable {
           sizeBytes = it.endOfFile,
           modifiedMillis = it.lastWriteTime.toEpochMillis(),
           isHidden = it.fileAttributes.has(FileAttributes.FILE_ATTRIBUTE_HIDDEN),
+          isLink = it.fileAttributes.has(FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT),
         )
       }
   }
