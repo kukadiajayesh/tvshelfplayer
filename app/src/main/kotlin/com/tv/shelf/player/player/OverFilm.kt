@@ -148,6 +148,7 @@ class OverFilm {
   var skippingTo by mutableStateOf<Long?>(null)
   val size = FilmSize()
   var decoding by mutableStateOf(Decoding.Automatic)
+  val decoders = DecodersInUse()
   /** Where on the screen the controls begin, in pixels from the top. */
   internal var controlsTop by mutableFloatStateOf(0f)
 
@@ -217,8 +218,10 @@ fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -
       AnimatedVisibility(state.isOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(220))) { Controls(state, player, onSkip, onDecoding) }
     }
     AnimatedVisibility(state.next != null, enter = fadeIn(tween(300)), exit = fadeOut(tween(120))) {
-      // Still there while it fades out.
-      val next = remember { state.next }
+      // The last one is still there while it fades out.
+      val last = remember { arrayOfNulls<Upcoming>(1) }
+      val next = state.next ?: last[0]
+      last[0] = next
       if (next != null) NextUp(next, state.secondsLeft)
     }
     Message(state.message, isBelowButtons = state.isOpen)
@@ -325,7 +328,7 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
       if (texts.isNotEmpty()) Opener(PlayerMenu.Subtitles, Icons.Subtitles, "Subtitles", texts.firstOrNull { it.isSelected }?.short ?: "Off")
       if (sounds.size > 1) Opener(PlayerMenu.Sound, Icons.Sound, "Sound", sounds.firstOrNull { it.isSelected }?.short ?: "")
       Opener(PlayerMenu.Picture, Icons.Picture, "Picture size", state.size.name)
-      Opener(PlayerMenu.Decoder, Icons.Chip, "Decoder", state.decoding.short)
+      Opener(PlayerMenu.Decoder, Icons.Chip, "Decoder", state.decoders.short(state.decoding))
     }
   }
 
@@ -370,7 +373,7 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
       }
     }
     Menu(
-      menu != null, places[menu ?: last] ?: Rect.Zero, title = when (menu ?: last) { PlayerMenu.Subtitles -> "Subtitles"; PlayerMenu.Sound -> "Sound"; PlayerMenu.Picture -> "Picture size"; PlayerMenu.Decoder -> "Decoder" },
+      menu != null, places[menu ?: last] ?: Rect.Zero, title = when (menu ?: last) { PlayerMenu.Subtitles -> "Subtitles"; PlayerMenu.Sound -> "Sound"; PlayerMenu.Picture -> "Picture size"; PlayerMenu.Decoder -> "In use now\n${state.decoders.details}" },
       choices = when (menu ?: last) {
         PlayerMenu.Subtitles -> {
           val texts = choices(C.TRACK_TYPE_TEXT)

@@ -116,7 +116,20 @@ class EraserTest {
       override fun deleteFile(share: String, path: String) = if (path.endsWith("2.mkv")) throw IOException("in use") else disk.deleteFile(share, path)
     }
     val doomed = eraser(locked).folder("Downloads\\A")
-    assertEquals(1, assertThrows(PartlyDeleted::class.java) { eraser(locked).erase(doomed) }.count)
+    val some = assertThrows(PartlyDeleted::class.java) { eraser(locked).erase(doomed) }
+    assertEquals(1, some.count)
+    assertFalse(some.all)
+  }
+
+  @Test fun saysWhenOnlyTheFolderIsLeft() {
+    val disk = Disk("Downloads\\A\\", "Downloads\\A\\1.mkv", "Downloads\\A\\2.mkv")
+    val locked = object : ErasableFiles by disk {
+      override fun deleteEmptyFolder(share: String, path: String) = throw IOException("no permission")
+    }
+    val doomed = eraser(locked).folder("Downloads\\A")
+    val all = assertThrows(PartlyDeleted::class.java) { eraser(locked).erase(doomed) }
+    assertEquals(2, all.count)
+    assertTrue(all.all)
   }
 
   @Test fun removesItFromTheLibrary() {

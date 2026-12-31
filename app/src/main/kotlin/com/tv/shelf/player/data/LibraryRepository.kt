@@ -229,7 +229,7 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
         withContext(Dispatchers.IO) { eraser(doomed.share).erase(doomed) }
         null
       } catch (e: PartlyDeleted) {
-        DeleteProblem("${if (e.count == 1) "1 file is" else "${e.count} files are"} gone, the rest is still there. ${whyNotDeleted(e.cause as IOException, doomed.share)}", isPartial = true)
+        DeleteProblem("${if (e.count == 1) "1 file is" else "${e.count} files are"} gone, ${if (e.all) "only the folder is still there" else "the rest is still there"}. ${whyNotDeleted(e.cause as IOException, doomed.share)}", isPartial = true)
       } catch (e: IOException) {
         DeleteProblem(whyNotDeleted(e, doomed.share), isPartial = false)
       }

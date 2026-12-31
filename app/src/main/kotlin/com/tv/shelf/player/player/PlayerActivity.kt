@@ -177,6 +177,7 @@ class PlayerActivity : ComponentActivity() {
     this.player = player
     session = MediaSession.Builder(this, player).build()
     player.addListener(Events(player))
+    player.addAnalyticsListener(DecoderListener(over.decoders, renderers::kindOf))
     playerView.player = player
     over.player = player
 

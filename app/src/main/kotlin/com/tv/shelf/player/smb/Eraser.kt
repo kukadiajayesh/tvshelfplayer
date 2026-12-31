@@ -32,8 +32,8 @@ data class Doomed(
 
 class NotDeletable(message: String) : IOException(message)
 
-/** It went wrong after [count] files had been deleted already. */
-class PartlyDeleted(val count: Int, cause: IOException) : IOException(cause)
+/** It went wrong after [count] files had been deleted already. If those were [all] of them, only empty folders are left. */
+class PartlyDeleted(val count: Int, val all: Boolean, cause: IOException) : IOException(cause)
 
 /**
  * Deletes for good: Windows has no recycle bin for what goes over the network. So it only ever deletes what was
@@ -96,7 +96,7 @@ class Eraser(private val files: ErasableFiles, private val share: String, privat
         if (doomed.isOneVideo) runCatching { removeFolder(path) } else removeFolder(path)
       }
     } catch (e: IOException) {
-      throw if (count > 0) PartlyDeleted(count, e) else e
+      throw if (count > 0) PartlyDeleted(count, all = count == left.size, e) else e
     }
   }
 
