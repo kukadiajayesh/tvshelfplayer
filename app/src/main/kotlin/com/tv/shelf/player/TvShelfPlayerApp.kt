@@ -20,7 +20,7 @@ import com.tv.shelf.player.movies.Subjects
 import com.tv.shelf.player.movies.TitleStore
 import com.tv.shelf.player.movies.Tmdb
 import com.tv.shelf.player.player.OtherPlayers
-import com.tv.shelf.player.ui.GlassChoice
+import com.tv.shelf.player.ui.LookChoice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,7 +53,7 @@ class TvShelfPlayerApp : Application() {
   }
   val thumbnails by lazy { ThumbnailLoader(cacheDir.resolve("stills"), drive) { share, path -> library.open(share, path) } }
 
-  val glass by lazy { GlassChoice(getSharedPreferences("looks", MODE_PRIVATE)) }
+  val look by lazy { LookChoice(getSharedPreferences("looks", MODE_PRIVATE)) }
   val otherPlayers by lazy { OtherPlayers(this, { share, path -> library.open(share, path) }, drive) }
   /** Whether the viewer sees the collection now, and not a player or another app. */
   @Volatile var isInFront = false
@@ -71,6 +71,8 @@ class TvShelfPlayerApp : Application() {
 
   override fun onCreate() {
     super.onCreate()
+    // Before anything is drawn, whichever screen Android opens first.
+    look
     scope.launch {
       // Every change of the collection may bring new films. The newest state is all that counts.
       everything.distinctUntilChangedBy { it.drives }.collectLatest { movies.lookUp(Subjects.of(AllInOne(it))) }

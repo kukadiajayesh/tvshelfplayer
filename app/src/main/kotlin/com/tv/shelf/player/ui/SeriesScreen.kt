@@ -121,6 +121,7 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
   }
 
   Layered(behind = {
+    if (Look.isMaterial) return@Layered CornerPicture(remember(picture) { picture?.asImageBitmap() }, bottom = if (LocalLayout.current.isLow) 0.38f else 0.46f)
     if (picture != null) FullPicture(remember(picture) { picture.asImageBitmap() })
     Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to shadeOf(0.9f), 0.4f to shadeOf(0.78f), 0.58f to shadeOf(0.44f), 0.82f to Color.Transparent)))
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.34f to Color.Transparent, 0.88f to shadeOf(0.9f))))
@@ -128,7 +129,7 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
     Column(Modifier.fillMaxSize().padding(top = EdgeTop, bottom = EdgeBottom)) {
       Box(Modifier.weight(1f).padding(horizontal = EdgeH), contentAlignment = Alignment.CenterStart) {
         // Lying on its side a phone has no room for more than the name.
-        if (LocalLayout.current.isLow) Text(info?.title ?: series.name, style = Type.Title, maxLines = 1) else Facts(Modifier.widthIn(max = 520.dp), isWide = true)
+        if (LocalLayout.current.isLow) Text(info?.title ?: series.name, style = Type.Title, maxLines = 1) else Facts(Modifier.widthIn(max = if (Look.isMaterial) besidePicture else 520.dp), isWide = true)
       }
       Seasons(Modifier.padding(horizontal = EdgeH))
       key(shown) { Episodes(sections[shown].videos, next.id, focus) { index, modifier -> Card(index, modifier) } }

@@ -90,6 +90,7 @@ internal val vivid = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturati
 /** [picture] far out of focus and darkened, so that anything can be read on it. Costs next to nothing, so also slow TVs have it. */
 @Composable
 fun SoftBackground(picture: Bitmap?, modifier: Modifier = Modifier, shade: Float = 0.6f) {
+  if (Look.isMaterial) return Box(modifier.fillMaxSize().background(Night))
   val soft by produceState<ImageBitmap?>(null, picture) {
     if (picture != null) value = withContext(Dispatchers.Default) { soften(picture).asImageBitmap() }
   }
@@ -122,7 +123,7 @@ fun TopEdge(isScrolled: Boolean) {
 fun FullPicture(picture: ImageBitmap, modifier: Modifier = Modifier) = Image(picture, null, modifier.fillMaxSize(), contentScale = ContentScale.Crop)
 
 /** Darkens [this] edge to edge towards where text will be. */
-fun shadeOf(alpha: Float): Color = Color(0xFF08090C).copy(alpha = alpha)
+fun shadeOf(alpha: Float): Color = (if (Look.isMaterial) Night else Color(0xFF08090C)).copy(alpha = alpha)
 
 private const val SOFT_WIDTH = 64
 private const val SOFT_RADIUS = 4

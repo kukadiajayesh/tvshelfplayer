@@ -81,7 +81,7 @@ fun DriveScreen(drive: GoogleDrive, onDone: () -> Unit) {
 private fun Message(icon: ImageVector, title: String, text: String, action: String? = null, onAction: () -> Unit = {}, isWaiting: Boolean = false, facts: List<Pair<ImageVector, String>> = emptyList()) {
   Icon(icon, null, Modifier.size(60.dp))
   Text(title, Modifier.padding(top = 14.dp), style = Type.Title, textAlign = TextAlign.Center)
-  Text(text, Modifier.padding(top = 8.dp), style = Type.balanced(Type.Lead), color = Color.White.copy(alpha = 0.92f), textAlign = TextAlign.Center)
+  Text(text, Modifier.padding(top = 8.dp), style = Type.balanced(Type.Lead), color = Ink.copy(alpha = 0.92f), textAlign = TextAlign.Center)
   if (isWaiting) Waiting(Modifier.padding(top = 26.dp))
   if (facts.isNotEmpty()) Column(Modifier.padding(top = 22.dp), Arrangement.spacedBy(12.dp)) {
     facts.forEach { (sign, fact) ->

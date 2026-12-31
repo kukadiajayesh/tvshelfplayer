@@ -4,12 +4,12 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.focusGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -35,15 +35,20 @@ data class Layout(
   val safeTop: Dp = 0.dp, val safeBottom: Dp = 0.dp, val safeSide: Dp = 0.dp,
   /** On the right alone. [safeSide] is the larger of both sides, so that the middle stays in the middle. */
   val safeRight: Dp = safeSide,
+  /** Beside the menu of Material the space to the left and right is not that of the screen. */
+  val margin: Dp? = null,
 ) {
   /** Too narrow for two things side by side, like a phone held upright. */
-  val isNarrow get() = !isTv && width < 600.dp
+  val isNarrow get() = !isTv && margin == null && width < 600.dp
   /** Hardly room for more than one row, like a phone on its side. */
   val isLow get() = !isTv && height < 480.dp
   /** TVs may crop the outer edge of the picture, so nothing important goes there. */
-  val edgeH get() = (if (isTv) 48.dp else if (isNarrow) 20.dp else 28.dp) + safeSide
+  val edgeH get() = margin ?: (if (isTv) 48.dp else if (isNarrow) 20.dp else 28.dp) + safeSide
   /** For what stands alone in a corner on the right: a cutout on the left is no reason to keep away from there. */
   val edgeRight get() = edgeH - safeSide + safeRight
+  /** The menu on the left in Material, with the margin of the screen before it. */
+  val railWidth get() = (if (isTv) 40.dp else 12.dp + safeSide) + 72.dp
+  fun besideRail() = copy(width = width - railWidth, margin = 24.dp + safeRight)
   val edgeTop get() = (if (isTv) 27.dp else 14.dp) + safeTop
   val edgeBottom get() = (if (isTv) 27.dp else 20.dp) + safeBottom
   val gap get() = if (isNarrow) 14.dp else 22.dp
@@ -87,14 +92,18 @@ fun FocusFirst(requester: FocusRequester) {
 
 /**
  * At its left and right end the selection stays put, instead of jumping to whatever else is in that direction.
- * Going up leads to [above], if that is not simply what is nearest.
+ * Going up leads to [above], if that is not simply what is nearest, and going left past the first one to [left].
  */
-fun Modifier.keepsSideways(above: FocusRequester? = null) = focusProperties {
+fun Modifier.keepsSideways(above: FocusRequester? = null, left: FocusRequester? = null) = focusProperties {
   onExit = {
-    if (requestedFocusDirection == FocusDirection.Left || requestedFocusDirection == FocusDirection.Right) cancelFocusChange()
+    if (requestedFocusDirection == FocusDirection.Left && left != null) left.requestFocus()
+    else if (requestedFocusDirection == FocusDirection.Left || requestedFocusDirection == FocusDirection.Right) cancelFocusChange()
     else if (requestedFocusDirection == FocusDirection.Up) above?.requestFocus()
   }
 }.focusGroup()
+
+/** What is to the left of all rows: the menu of Material, or nothing. */
+val LocalRail = staticCompositionLocalOf<FocusRequester?> { null }
 
 /** The selection leaves only towards [side]. */
 fun Modifier.leavesOnly(side: FocusDirection) = focusProperties {

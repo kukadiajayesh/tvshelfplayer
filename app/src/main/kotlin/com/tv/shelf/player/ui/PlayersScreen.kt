@@ -56,8 +56,8 @@ fun PlayersScreen(title: String, subtitle: String, players: List<OtherPlayer>, s
       Text(title, style = Type.Page)
       Text(subtitle, Modifier.padding(top = 4.dp, bottom = 20.dp), style = Type.Body, color = Quiet)
       PanelList {
-        all.forEach { player ->
-          Pressable({ onPick(player) }, Modifier.fillMaxWidth().heightIn(min = 72.dp), RoundedCornerShape(20.dp), rest = null, lift = 1.02f) {
+        all.forEachIndexed { index, player ->
+          Pressable({ onPick(player) }, Modifier.fillMaxWidth().heightIn(min = 72.dp), rowShape(index, all.size), rest = Panel.List.takeIf { Look.isMaterial }, lift = 1.02f) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
               Logo(player, 44.dp)
               Column(Modifier.weight(1f)) {

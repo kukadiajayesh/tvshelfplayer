@@ -57,6 +57,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -109,17 +110,22 @@ import com.tv.shelf.player.ui.FilmStill
 import com.tv.shelf.player.ui.FocusFirst
 import com.tv.shelf.player.ui.FullPicture
 import com.tv.shelf.player.ui.Icons
+import com.tv.shelf.player.ui.Ink
+import com.tv.shelf.player.ui.Lit
 import com.tv.shelf.player.ui.LocalCanFrost
 import com.tv.shelf.player.ui.LocalFilmStill
 import com.tv.shelf.player.ui.LocalLayout
+import com.tv.shelf.player.ui.Look
 import com.tv.shelf.player.ui.Menu
-import com.tv.shelf.player.ui.Night
+import com.tv.shelf.player.ui.OnLit
 import com.tv.shelf.player.ui.Panel
 import com.tv.shelf.player.ui.PillButton
 import com.tv.shelf.player.ui.Pressable
 import com.tv.shelf.player.ui.RoundButton
 import com.tv.shelf.player.ui.Type
 import com.tv.shelf.player.ui.blur
+import com.tv.shelf.player.ui.drawRing
+import com.tv.shelf.player.ui.drawWave
 import com.tv.shelf.player.ui.formatTime
 import com.tv.shelf.player.ui.keepsSideways
 import com.tv.shelf.player.ui.panel
@@ -336,10 +342,10 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = EdgeH, end = EdgeH, bottom = EdgeBottom).onGloballyPositioned { state.controlsTop = it.positionInRoot().y }) {
       val nameLight by animateFloatAsState(if (isSeeking) 0f else 1f, tween(160), label = "name")
       Column(Modifier.graphicsLayer { alpha = nameLight }) {
-        if (state.about.isNotEmpty()) Text(state.about, style = Type.Button, color = Color.White.copy(alpha = 0.86f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (state.about.isNotEmpty()) Text(state.about, style = Type.Button, color = Ink.copy(alpha = 0.86f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(state.name, Modifier.padding(top = 2.dp), style = Type.fitting(state.name, if (layout.isTv) Type.Page else Type.Title), maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
-      TimeBar(position, duration, { player.seekTo(it) }, onSkip, state::stay, { isSeeking = it }, Modifier.padding(top = 10.dp))
+      TimeBar(position, duration, isPlaying, { player.seekTo(it) }, onSkip, state::stay, { isSeeking = it }, Modifier.padding(top = 10.dp))
       Row(Modifier.fillMaxWidth().padding(top = 2.dp), Arrangement.SpaceBetween) {
         val style = Type.Meta.copy(fontFeatureSettings = "tnum")
         Text(formatTime(position), style = style)
@@ -429,7 +435,7 @@ private fun PillWithIcon(icon: ImageVector, text: String, label: String, onClick
 
 /** Left and right move through the film; a finger can take hold of it anywhere. The time at that point shows above it. */
 @Composable
-private fun TimeBar(position: Long, duration: Long, onSeek: (Long) -> Unit, onSkip: (Int, Int) -> Unit, onStay: () -> Unit, onSeeking: (Boolean) -> Unit, modifier: Modifier) {
+private fun TimeBar(position: Long, duration: Long, isPlaying: Boolean, onSeek: (Long) -> Unit, onSkip: (Int, Int) -> Unit, onStay: () -> Unit, onSeeking: (Boolean) -> Unit, modifier: Modifier) {
   val events = remember { MutableInteractionSource() }
   val isFocused by events.collectIsFocusedAsState()
   /** Where the finger is, from 0 to 1. Below zero without one. */
@@ -475,9 +481,16 @@ private fun TimeBar(position: Long, duration: Long, onSeek: (Long) -> Unit, onSk
       .drawBehind {
         val height = thickness.dp.toPx()
         val top = (size.height - height) / 2
+        if (Look.isMaterial) {
+          // Flat while it stands still. A handle marks the place, which the wave alone would not show exactly.
+          drawWave(fraction, Offset.Zero, Size(size.width, size.height), 6.dp, isFlat = !isPlaying)
+          drawRoundRect(Lit, Offset((size.width * fraction - 3.dp.toPx()).coerceIn(0f, size.width - 6.dp.toPx()), 0f), Size(6.dp.toPx(), size.height), CornerRadius(3.dp.toPx()))
+          if (isFocused) drawRing(RoundRect(0f, 0f, size.width, size.height, CornerRadius(size.height / 2)), 1f)
+          return@drawBehind
+        }
         val round = CornerRadius(height / 2)
-        drawRoundRect(Color.White.copy(alpha = 0.34f), Offset(0f, top), Size(size.width, height), round)
-        drawRoundRect(Color.White, Offset(0f, top), Size((size.width * fraction).coerceAtLeast(height), height), round)
+        drawRoundRect(Ink.copy(alpha = 0.34f), Offset(0f, top), Size(size.width, height), round)
+        drawRoundRect(Lit, Offset(0f, top), Size((size.width * fraction).coerceAtLeast(height), height), round)
       }
   ) {
     AnimatedVisibility(
@@ -492,8 +505,8 @@ private fun TimeBar(position: Long, duration: Long, onSeek: (Long) -> Unit, onSk
     ) {
       Text(
         formatTime((fraction * duration).toLong()),
-        Modifier.background(Color.White, CircleShape).padding(horizontal = 16.dp, vertical = 7.dp),
-        style = Type.Row.copy(fontFeatureSettings = "tnum"), color = Night,
+        Modifier.background(Lit, CircleShape).padding(horizontal = 16.dp, vertical = 7.dp),
+        style = Type.Row.copy(fontFeatureSettings = "tnum"), color = OnLit,
       )
     }
   }
@@ -508,7 +521,7 @@ private fun NextUp(next: Upcoming, secondsLeft: Int) {
     Column(Modifier.align(Alignment.BottomStart).widthIn(max = 500.dp)) {
       Text("${next.kind} in $secondsLeft", style = Type.Row.copy(fontFeatureSettings = "tnum"))
       Text(next.name, Modifier.padding(top = 4.dp), style = Type.fitting(next.name, if (LocalLayout.current.isLow) Type.Page else Type.Hero), maxLines = 2, overflow = TextOverflow.Ellipsis)
-      if (next.about.isNotEmpty()) Text(next.about, Modifier.padding(top = 8.dp), style = Type.Lead, color = Color.White.copy(alpha = 0.92f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+      if (next.about.isNotEmpty()) Text(next.about, Modifier.padding(top = 8.dp), style = Type.Lead, color = Ink.copy(alpha = 0.92f), maxLines = 1, overflow = TextOverflow.Ellipsis)
       Row(Modifier.padding(top = 26.dp), Arrangement.spacedBy(18.dp)) {
         Pressable(next.onPlay, Modifier.height(56.dp).focusRequester(first), isMain = true) {
           Row(Modifier.padding(start = 12.dp, end = 26.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {

@@ -28,7 +28,7 @@ fun Waiting(modifier: Modifier = Modifier, dot: Dp = 12.dp) {
   Row(modifier, horizontalArrangement = Arrangement.spacedBy(dot * 0.8f)) {
     repeat(3) { index ->
       val light by time.animateFloat(0.35f, 1f, infiniteRepeatable(tween(750, easing = LinearEasing), RepeatMode.Reverse, StartOffset(index * 200)), label = "dot")
-      Box(Modifier.size(dot).graphicsLayer { alpha = light }.background(Color.White, CircleShape))
+      Box(Modifier.size(dot).graphicsLayer { alpha = light }.background(Lit, CircleShape))
     }
   }
 }

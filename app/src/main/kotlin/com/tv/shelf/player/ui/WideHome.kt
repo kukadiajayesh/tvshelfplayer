@@ -1,13 +1,23 @@
 package com.tv.shelf.player.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -23,15 +33,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -57,22 +72,36 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.zIndex
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
@@ -83,8 +112,8 @@ import com.tv.shelf.player.movies.infoKey
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 
-/** Where the title of the shelf that has the focus comes to rest, just below the bar at the top. */
-private val SHELF_TOP = 126.dp
+/** Where the title of the shelf that has the focus comes to rest, just below the bar at the top. Material has no bar there. */
+private val Layout.shelfTop get() = if (Look.isMaterial) maxOf(40.dp, safeTop + 20.dp) else 126.dp
 /** From there to the cards. */
 private val SHELF_TITLE = 38.dp
 
@@ -99,7 +128,7 @@ class RestAt(private val place: Float) : BringIntoViewSpec {
 /** Home on a TV, a tablet, or a phone on its side: one film over the whole screen, and the shelves come up over it. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
+fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState, railWidth: Dp) {
   val layout = LocalLayout.current
   val density = LocalDensity.current
   val featured = home.featured
@@ -108,7 +137,9 @@ fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
   val rows = remember(home.movies, layout.columns) { home.movies.chunked(layout.columns) }
   val focus = rememberFocusMemory(
     "play".takeIf { featured != null } ?: home.started.firstOrNull()?.let { "continue|${it.id}" } ?: home.recentIds.firstOrNull()?.let { "recent|$it" }
-      ?: home.all.folders.firstOrNull()?.let { "all|${it.id}" } ?: home.all.looseVideos.firstOrNull()?.let { "all|${it.id}" }
+      ?: home.all.folders.firstOrNull()?.let { "all|${it.id}" } ?: home.all.looseVideos.firstOrNull()?.let { "all|${it.id}" },
+    // Material has neither of these.
+    exists = { !Look.isMaterial || it != "details" && !it.startsWith("thumb|") },
   )
 
   val keys = home.parts
@@ -120,12 +151,12 @@ fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
   val movies = remember { FocusRequester() }
   val other = remember { FocusRequester() }
   val top = if (featured != null) other else when (keys[1]) { "series" -> series; "all" -> movies; else -> other }
-  val vertical = remember(density) { with(density) { RestAt((SHELF_TOP + SHELF_TITLE).toPx()) } }
+  val vertical = remember(density, layout) { with(density) { RestAt((layout.shelfTop + SHELF_TITLE).toPx()) } }
 
   fun jump(key: String, target: FocusRequester) {
     scope.launch {
       vertical.isOff = true
-      list.animateScrollToItem(keys.indexOf(key), if (key == "top") 0 else -with(density) { SHELF_TOP.roundToPx() })
+      list.animateScrollToItem(keys.indexOf(key), if (key == "top") 0 else -with(density) { layout.shelfTop.roundToPx() })
       if (layout.isTv) runCatching { target.requestFocus() }
       vertical.isOff = key == "top" && featured != null
     }
@@ -133,12 +164,14 @@ fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
   // Up to the top first, and only from there out of the app.
   if (layout.isTv) BackToTop({ row > firstRow }) { jump("top", top) }
 
+  val rail = remember { FocusRequester() }.takeIf { Look.isMaterial }
+  val content = remember { FocusRequester() }
   val heroHeight = (layout.height * 0.775f).coerceIn(270.dp, 580.dp)
   val isFar by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > with(density) { 100.dp.toPx() } } }
   val section by remember(keys) {
     derivedStateOf {
       // A little lower than where a shelf comes to rest, which depends on the size of the text.
-      val line = with(density) { (SHELF_TOP + 30.dp).toPx() }
+      val line = with(density) { (layout.shelfTop + 30.dp).toPx() }
       when (keys.getOrNull(list.layoutInfo.visibleItemsInfo.lastOrNull { it.offset <= line }?.index ?: 0)) {
         "series" -> "series"
         // The rows of films have no key of their own in the list.
@@ -163,12 +196,31 @@ fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
     ) { content() }
   }
 
+  val tabs = listOfNotNull(
+    Tab("Home", null, section == "top", Icons.Home) { jump("top", top) },
+    Tab("Series", null, section == "series", Icons.Series) { jump("series", series) }.takeIf { home.all.series.isNotEmpty() },
+    Tab("Movies", null, section == "all", Icons.Film) { jump("all", movies) },
+    Tab("Search", Icons.Search, false, Icons.Search, actions.onSearch),
+    Tab("Settings", Icons.Settings, false, Icons.Settings, actions.onSettings),
+  )
+
   Layered(behind = {
-    if (featured != null) FeaturedBackdrop(featured) { isFar } else AmbientBackground()
-    CompositionLocalProvider(LocalBringIntoViewSpec provides vertical) {
-      LazyColumn(Modifier.fillMaxSize().then(if (layout.isTv) Modifier else Modifier.fadesUnderBar(list, layout.edgeTop + 44.dp)), list, contentPadding = PaddingValues(bottom = EdgeBottom)) {
+    if (rail != null) Box(Modifier.fillMaxSize().background(Night))
+    else if (featured != null) FeaturedBackdrop(featured) { isFar } else AmbientBackground()
+    CompositionLocalProvider(LocalBringIntoViewSpec provides vertical, LocalRail provides rail) {
+      LazyColumn((if (rail == null) Modifier else Modifier.padding(start = railWidth).focusRequester(content)).fillMaxSize().then(if (layout.isTv || rail != null) Modifier else Modifier.fadesUnderBar(list, layout.edgeTop + 44.dp)), list, contentPadding = PaddingValues(bottom = EdgeBottom)) {
         item(key = "top") {
-          if (featured != null) Part(0, "top") { Hero(home, featured, actions, heroHeight, focus, top) { isFar } }
+          if (rail != null) Part(0, "top") {
+            Column(Modifier.padding(start = EdgeH, end = EdgeH, top = EdgeTop, bottom = 20.dp)) {
+              Row(Modifier.keepsSideways(left = rail).fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text(stringResource(R.string.app_name), style = Type.Title.copy(fontSize = Type.Title.fontSize * 0.82f), maxLines = 1)
+                News(home.state.news, actions.onRefresh, isShort = layout.width < 560.dp)
+              }
+              if (home.state.news.isProblem) Text(home.state.news.text, Modifier.padding(top = 8.dp), style = Type.Note, color = Alarm, maxLines = 2, overflow = TextOverflow.Ellipsis)
+              if (featured != null) Carousel(home, featured, actions, focus, top) { isFar }
+            }
+          }
+          else if (featured != null) Part(0, "top") { Hero(home, featured, actions, heroHeight, focus, top) { isFar } }
           // Room for the bar, and for the explanation of a problem below it.
           else Spacer(Modifier.height(EdgeTop + if (home.state.news.isProblem) 128.dp else 60.dp))
         }
@@ -190,7 +242,7 @@ fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
         itemsIndexed(rows, key = { index, films -> if (layout.isTv) "row|$index" else films.first().let { if (it is Folder) it.id else (it as Video).id } }) { index, films ->
           Part(keys.size + index, if (layout.isTv) "row|$index" else films.first().let { if (it is Folder) it.id else (it as Video).id }) {
             Row(
-              (if (index == 0) Modifier.focusRequester(movies) else Modifier).keepsSideways().padding(start = EdgeH, end = EdgeH, bottom = 24.dp),
+              (if (index == 0) Modifier.focusRequester(movies) else Modifier).keepsSideways(left = rail).padding(start = EdgeH, end = EdgeH, bottom = 24.dp),
               horizontalArrangement = Arrangement.spacedBy(layout.gap),
             ) {
               films.forEach {
@@ -206,21 +258,15 @@ fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
       }
     }
   }, Modifier.fillMaxSize()) {
+    if (rail != null) TopEdge(list.canScrollBackward)
+    if (rail != null) return@Layered Rail(tabs, Modifier.width(railWidth), rail) { if (focus.last?.requestFocus(FocusDirection.Enter) != true) content.requestFocus() }
     // While the viewer is in the lists, going up means the row above, never the bar that floats over it.
     // And down has to be spelled out: the list lies behind the bar, not below it, so the search for the next one skips it.
     Header(home, actions, { isFar }, Modifier.focusProperties {
       canFocus = row <= firstRow
       down = top
     }) {
-      Tabs(
-        listOfNotNull(
-          Tab("Home", null, section == "top") { jump("top", top) },
-          Tab("Series", null, section == "series") { jump("series", series) }.takeIf { home.all.series.isNotEmpty() },
-          Tab("Movies", null, section == "all") { jump("all", movies) },
-          Tab("Search", Icons.Search, false, actions.onSearch),
-          Tab("Settings", Icons.Settings, false, actions.onSettings),
-        )
-      )
+      Tabs(tabs)
     }
   }
 }
@@ -235,7 +281,7 @@ private fun Modifier.fadesAtTop(list: LazyListState, key: Any, isTv: Boolean) = 
   alpha = when {
     key == "top" -> 1f - -item.offset / 190.dp.toPx()
     // With a remote everything stops at a shelf, so the one before it can go completely.
-    isTv -> (item.offset + 20.dp.toPx()) / 100.dp.toPx()
+    isTv -> (item.offset + 20.dp.toPx()) / (if (Look.isMaterial) 50.dp else 100.dp).toPx()
     else -> 1f
   }.coerceIn(0f, 1f)
 }
@@ -270,11 +316,12 @@ fun Shelf(title: String, note: String?, requester: FocusRequester? = null, cards
   val density = LocalDensity.current
   // The first two cards stay where they are; from then on the shelf moves instead.
   val spec = remember(density, layout) { with(density) { RestAt((layout.edgeH + layout.cardWidth + layout.gap).toPx()) } }
+  val rail = LocalRail.current
   Column {
     ShelfTitle(title, note)
     CompositionLocalProvider(LocalBringIntoViewSpec provides spec) {
       LazyRow(
-        Modifier.keepsSideways().then(if (requester != null) Modifier.focusRequester(requester) else Modifier).focusRestorer(),
+        Modifier.keepsSideways(left = rail).then(if (requester != null) Modifier.focusRequester(requester) else Modifier).focusRestorer(),
         contentPadding = PaddingValues(start = EdgeH, end = EdgeH, top = 12.dp, bottom = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(layout.gap),
         content = cards,
@@ -287,14 +334,14 @@ fun Shelf(title: String, note: String?, requester: FocusRequester? = null, cards
 private fun Hero(home: HomeContent, featured: Featured, actions: HomeActions, height: Dp, focus: FocusMemory, first: FocusRequester, isFar: () -> Boolean) {
   val film = featured.current ?: return
   val movies = LocalMovies.current
-  val info = movies[film.infoKey]
-  val (name, year) = nameAndYear(film, info)
   val layout = LocalLayout.current
   // Whoever is choosing a film must not lose it, and further down nobody sees them.
   var isChoosing by remember { mutableStateOf(false) }
   AutoAdvance(featured, isChoosing || isFar()) { featured.move(1) }
   Box(Modifier.fillMaxWidth().height(height).then(if (layout.isTv) Modifier else Modifier.swipes(featured::move)).keepsSideways().padding(start = EdgeH, end = EdgeH, bottom = 24.dp)) {
     Column(Modifier.align(Alignment.BottomStart).widthIn(max = 440.dp)) {
+      val info = movies[film.infoKey]
+      val (name, year) = nameAndYear(film, info)
       Text(name, style = Type.fitting(name, Type.Hero), maxLines = 2, overflow = TextOverflow.Ellipsis)
       Text(listOfNotNull(year, info?.stars, home.all.source(film), film.details).joinToString(" · "), Modifier.padding(top = 8.dp), style = Type.Meta, color = Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
       if (!info?.description.isNullOrEmpty() && !layout.isLow) Text(info.description, Modifier.padding(top = 8.dp).widthIn(max = 400.dp), style = Type.Body, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -344,7 +391,7 @@ private fun Thumb(film: Video, featured: Featured, name: String, onOpen: () -> U
     val picture = featured.picture(film) ?: return@Pressable
     Image(
       remember(picture) { picture.asImageBitmap() }, null,
-      Modifier.fillMaxSize().graphicsLayer { this.shape = shape; clip = true; alpha = if (isCurrent) 1f else 0.62f }.then(if (isCurrent) Modifier.border(2.dp, Color.White, shape) else Modifier)
+      Modifier.fillMaxSize().graphicsLayer { this.shape = shape; clip = true; alpha = if (isCurrent) 1f else 0.62f }.then(if (isCurrent) Modifier.border(2.dp, Lit, shape) else Modifier)
         .drawWithContent {
           drawContent()
           if (!isCurrent) return@drawWithContent
@@ -378,7 +425,7 @@ private fun BoxScope.Header(home: HomeContent, actions: HomeActions, isFar: () -
 fun News(news: SourceNews, onRefresh: () -> Unit, isShort: Boolean) {
   Pressable(onRefresh, Modifier.height(44.dp).then(if (isShort) Modifier.width(44.dp) else Modifier.padding(start = 16.dp)), rest = Panel.Button, label = "${news.text}. Look again") {
     val ink = LocalContentColor.current
-    val color = if (news.isProblem && ink == Color.White) Alarm else ink
+    val color = if (news.isProblem && ink == Ink) Alarm else ink
     val sign: @Composable () -> Unit = { if (news.isBusy) Waiting(dot = 5.dp) else Icon(if (news.isProblem) Icons.Alert else Icons.Refresh, null, Modifier.size(18.dp), tint = color) }
     if (isShort) sign() else Row(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
       // The whole sentence only fits on one line from the width of a TV on.
@@ -389,7 +436,155 @@ fun News(news: SourceNews, onRefresh: () -> Unit, isShort: Boolean) {
   }
 }
 
-class Tab(val name: String, val icon: ImageVector?, val isCurrent: Boolean, val onClick: () -> Unit)
+/** [icon] is shown instead of the name. Material shows both, always with [sign]. */
+class Tab(val name: String, val icon: ImageVector?, val isCurrent: Boolean, val sign: ImageVector, val onClick: () -> Unit)
+
+/** The places to go in Material, on the left of everything. Going right leads back to where the viewer was, see [onBack]. */
+@Composable
+private fun Rail(tabs: List<Tab>, modifier: Modifier, self: FocusRequester, onBack: () -> Unit) {
+  val layout = LocalLayout.current
+  val current = remember { FocusRequester() }
+  Column(
+    modifier.fillMaxHeight().background(Night).padding(top = EdgeTop, bottom = EdgeBottom, end = 8.dp)
+      .focusRequester(self)
+      .focusProperties {
+        onEnter = { current.requestFocus() }
+        onExit = {
+          if (requestedFocusDirection == FocusDirection.Right) onBack()
+          else if (requestedFocusDirection == FocusDirection.Up || requestedFocusDirection == FocusDirection.Down || requestedFocusDirection == FocusDirection.Left) cancelFocusChange()
+        }
+      }
+      .focusGroup()
+      // For a low screen or large letters.
+      .verticalScroll(rememberScrollState()),
+    Arrangement.spacedBy(if (layout.isLow) 8.dp else 16.dp, Alignment.CenterVertically), Alignment.End,
+  ) {
+    tabs.forEach { tab ->
+      val events = remember { MutableInteractionSource() }
+      val isFocused by events.collectIsFocusedAsState()
+      val isPressed by events.collectIsPressedAsState()
+      val change = animateFloatAsState(if (isFocused || isPressed) 1f else 0f, bouncing(), label = "shape")
+      Column(
+        Modifier.width(60.dp).then(if (tab.isCurrent) Modifier.focusRequester(current) else Modifier).clickable(events, indication = null, role = Role.Tab, onClick = tab.onClick).semantics { selected = tab.isCurrent },
+        Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
+      ) {
+        val color = if (isFocused) Lit else if (tab.isCurrent) Warm.Chosen else Color.Transparent
+        Box(
+          Modifier.size(56.dp, 32.dp).graphicsLayer {
+            scaleX = 1f + 0.08f * change.value
+            scaleY = 1f + 0.08f * change.value
+          }.drawBehind { drawPath(Path().apply { addRoundRect(morphed(CircleShape, 12.dp, change.value)) }, color) },
+          contentAlignment = Alignment.Center,
+        ) { Icon(tab.sign, null, Modifier.size(22.dp), tint = if (isFocused) OnLit else Ink) }
+        Text(tab.name, style = Type.Tab, color = if (isFocused || tab.isCurrent) Ink else Quiet, maxLines = 1)
+      }
+    }
+  }
+}
+
+/**
+ * The newest films side by side in Material, one of them large and the next one half open. For a remote it is one thing:
+ * left and right change the film, and OK goes on with it or opens its page.
+ */
+@Composable
+private fun Carousel(home: HomeContent, featured: Featured, actions: HomeActions, focus: FocusMemory, first: FocusRequester, isFar: () -> Boolean) {
+  val film = featured.current ?: return
+  val movies = LocalMovies.current
+  val layout = LocalLayout.current
+  val rail = LocalRail.current
+  // Whoever has gone to a film with the remote must not lose it.
+  var isChoosing by remember { mutableStateOf(false) }
+  AutoAdvance(featured, isFar() || isChoosing) { featured.move(1) }
+  val left = home.films.progress(film, home.progress)?.takeIf { it.isResumable }?.status()
+  val events = remember { MutableInteractionSource() }
+  val isFocused by events.collectIsFocusedAsState()
+  val light = animateFloatAsState(if (isFocused) 1f else 0f, tween(120), label = "light")
+  val change = animateFloatAsState(if (isFocused) 1f else 0f, bouncing(), label = "shape")
+  val name = nameAndYear(film, movies[film.infoKey]).first
+  val films = featured.films
+  val total = layout.width - layout.edgeH * 2
+  val gap = 8.dp
+  val small = if (total < 600.dp) 28.dp else 40.dp
+  val half = if (films.size < 2) 0.dp else if (total < 600.dp) 80.dp else 140.dp
+  val large = total - half - small * (films.size - 2).coerceAtLeast(0) - gap * (films.size - 1)
+  val next = if (featured.index < films.lastIndex) featured.index + 1 else films.lastIndex - 1
+  Row(
+    Modifier.padding(top = 16.dp).fillMaxWidth().height((layout.height * 0.42f).coerceIn(190.dp, 320.dp))
+      .then(if (layout.isTv) Modifier else Modifier.swipes(featured::move))
+      .onKeyEvent { event ->
+        val by = when (event.key) { Key.DirectionLeft -> -1; Key.DirectionRight -> 1; else -> return@onKeyEvent false }
+        if (event.type != KeyEventType.KeyDown) return@onKeyEvent true
+        if (featured.index + by in films.indices) {
+          isChoosing = true
+          featured.move(by)
+        } else if (by < 0) rail?.requestFocus()
+        true
+      }
+      .onFocusChanged { if (!it.hasFocus) isChoosing = false }
+      .focusRequester(first).remembered(focus, "play")
+      .clickable(events, indication = null, role = Role.Button) { if (left != null) actions.onVideo(home.best(film)) else actions.onFilm(film) }
+      .semantics {
+        contentDescription = "$name. ${if (left != null) "Resume, $left" else "Details"}"
+        if (films.size > 1) customActions = listOf(
+          CustomAccessibilityAction("Next film") { featured.move(1); true },
+          CustomAccessibilityAction("Previous film") { featured.move(-1); true },
+        )
+      },
+    Arrangement.spacedBy(gap),
+  ) {
+    films.forEachIndexed { index, it ->
+      val isCurrent = it.id == film.id
+      // Only read while measuring. Composing all films anew for every frame is too much for a slow TV.
+      val width = animateDpAsState(if (isCurrent) large else if (index == next) half else small, settling(), label = "width")
+      val corner = RoundedCornerShape(if (isCurrent) 28.dp else 20.dp)
+      Box(
+        Modifier.layout { measurable, constraints ->
+          val now = width.value.roundToPx().coerceAtLeast(0)
+          val card = measurable.measure(constraints.copy(minWidth = now, maxWidth = now))
+          layout(now, card.height) { card.place(0, 0) }
+        }.fillMaxHeight().zIndex(if (isCurrent) 1f else 0f)
+          .drawBehind { if (isCurrent) drawRing(morphed(corner, 40.dp, change.value), light.value) }
+          .graphicsLayer {
+            shape = RoundedCornerShape(if (isCurrent) lerp(28.dp, 40.dp, change.value).coerceAtLeast(0.dp) else 20.dp)
+            clip = true
+          }
+          .background(Warm.Raised)
+          // A remote never gets here.
+          .then(if (isCurrent) Modifier else Modifier.pointerInput(it.id) { detectTapGestures { _ -> featured.show(it) } }),
+      ) {
+        val picture = featured.picture(it)
+        if (picture != null) FullPicture(remember(picture) { picture.asImageBitmap() })
+        if (isCurrent) Feature(it, home, featured, left, Modifier.wrapContentWidth(Alignment.Start, unbounded = true).width(large))
+      }
+    }
+  }
+}
+
+/** What there is to say about the large film of the [Carousel]. */
+@Composable
+private fun Feature(film: Video, home: HomeContent, featured: Featured, left: String?, modifier: Modifier) {
+  val info = LocalMovies.current[film.infoKey]
+  val (name, year) = nameAndYear(film, info)
+  val layout = LocalLayout.current
+  Box(modifier.fillMaxHeight().clearAndSetSemantics {}.background(Brush.horizontalGradient(0f to Night.copy(alpha = 0.88f), 0.48f to Night.copy(alpha = 0.55f), 0.82f to Color.Transparent))) {
+    val shown = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { shown.animateTo(1f, tween(280, delayMillis = 70)) }
+    Column(Modifier.graphicsLayer {
+      alpha = shown.value
+      translationY = (1 - shown.value) * 10.dp.toPx()
+    }.fillMaxHeight().padding(horizontal = 24.dp, vertical = 20.dp).fillMaxWidth(0.72f)) {
+      Text(name, style = Type.Title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      Text(listOfNotNull(year, info?.stars, home.all.source(film), film.details).joinToString(" · "), Modifier.padding(top = 6.dp), style = Type.Note.copy(fontWeight = FontWeight.SemiBold), color = Color(0xFFFFDEA6), maxLines = 1, overflow = TextOverflow.Ellipsis)
+      if (!info?.description.isNullOrEmpty() && !layout.isLow) Text(info.description, Modifier.padding(top = 6.dp).weight(1f, fill = false), style = Type.Note, maxLines = 3, overflow = TextOverflow.Ellipsis)
+      Spacer(Modifier.weight(1f))
+      Row(Modifier.padding(top = 8.dp).height(40.dp).background(Lit, CircleShape).padding(start = 14.dp, end = 20.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+        if (left != null) Icon(Icons.Play, null, Modifier.size(20.dp), tint = OnLit)
+        Text(if (left != null) "Resume, $left" else "Details", style = Type.Button, color = OnLit, maxLines = 1)
+      }
+    }
+    if (featured.films.size > 1) Box(Modifier.align(Alignment.BottomEnd).padding(28.dp).size(64.dp, 4.dp).drawBehind { drawElapsed(featured, isCurrent = true, Offset.Zero, size) })
+  }
+}
 
 @Composable
 private fun Tabs(tabs: List<Tab>) {

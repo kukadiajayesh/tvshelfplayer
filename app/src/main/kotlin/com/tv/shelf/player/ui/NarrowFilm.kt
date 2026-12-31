@@ -152,7 +152,7 @@ private fun BoxScope.CopiesSheet(sheet: AnchoredDraggableState<Boolean>, name: S
         .padding(horizontal = 24.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      Box(Modifier.padding(top = 10.dp, bottom = 11.dp).size(38.dp, 5.dp).background(Color.White.copy(alpha = 0.5f), CircleShape))
+      Box(Modifier.padding(top = 10.dp, bottom = 11.dp).size(38.dp, 5.dp).background(Ink.copy(alpha = 0.5f), CircleShape))
       Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
           Text(if (copies.size == 1) "1 copy" else "${copies.size} copies", style = Type.Section)
@@ -167,7 +167,7 @@ private fun BoxScope.CopiesSheet(sheet: AnchoredDraggableState<Boolean>, name: S
       copies.forEachIndexed { index, copy ->
         val isChosen = copy === chosen
         Row(
-          Modifier.fillMaxWidth().background(Color.White.copy(alpha = if (isChosen) 0.14f else 0f), RoundedCornerShape(20.dp))
+          Modifier.fillMaxWidth().background(if (!isChosen) Color.Transparent else if (Look.isMaterial) Warm.Chosen else Ink.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
             .selectable(isChosen, null, null, role = Role.RadioButton) { onChoose(index) }
             .padding(horizontal = 16.dp, vertical = 12.dp),
           Arrangement.spacedBy(14.dp), Alignment.CenterVertically,

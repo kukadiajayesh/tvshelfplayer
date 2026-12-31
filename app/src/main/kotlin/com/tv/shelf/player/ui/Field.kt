@@ -4,6 +4,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -14,8 +15,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -34,7 +37,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
+
+/** In Material a field gets a ring when it is selected and keeps its color. */
+fun fieldInk(isFocused: Boolean) = if (isFocused && !Look.isMaterial) OnLit else Ink
+
+/** What is behind a field, with [shape]. */
+fun Modifier.fieldFrame(isFocused: Boolean, shape: CornerBasedShape, rest: Color) = drawBehind {
+  val outline = morphed(shape, 0.dp, 0f)
+  val color = if (isFocused && !Look.isMaterial) Lit else rest
+  drawPath(Path().apply { addRoundRect(outline) }, color)
+  if (Look.isMaterial && isFocused) drawRing(outline, 1f)
+}
 
 /** Somewhere to type. [frame] draws what is around it and gets whether it is selected; it has to show the text itself. */
 @Composable
@@ -57,7 +72,7 @@ fun Field(
   // With the place of the cursor, which decides whether left and right are for the text.
   var typed by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
   if (typed.text != value) typed = TextFieldValue(value, TextRange(value.length))
-  val ink = if (isFocused) Night else Color.White
+  val ink = fieldInk(isFocused)
   BasicTextField(
     value = typed,
     onValueChange = {

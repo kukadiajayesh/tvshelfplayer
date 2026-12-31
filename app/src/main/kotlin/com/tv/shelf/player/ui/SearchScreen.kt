@@ -35,13 +35,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -129,10 +127,10 @@ fun SearchScreen(
         hint = if (layout.isNarrow) "Search" else "Movies, series and folders", style = if (height > 60.dp) Type.Title.copy(fontWeight = FontWeight.SemiBold, fontSize = Type.Title.fontSize * 0.85f) else Type.Row, imeAction = ImeAction.Done,
       ) { isFocused, text ->
         Row(
-          Modifier.height(height).panel(Panel.Bar, CircleShape).drawBehind { if (isFocused) drawRoundRect(Color.White, cornerRadius = CornerRadius(size.height / 2)) }.padding(horizontal = 22.dp),
+          Modifier.height(height).panel(Panel.Bar, CircleShape).fieldFrame(isFocused, CircleShape, Color.Transparent).padding(horizontal = 22.dp),
           Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
         ) {
-          Icon(Icons.Search, null, Modifier.size(26.dp), tint = if (isFocused) Night else Color.White)
+          Icon(Icons.Search, null, Modifier.size(26.dp), tint = fieldInk(isFocused))
           text()
         }
       }

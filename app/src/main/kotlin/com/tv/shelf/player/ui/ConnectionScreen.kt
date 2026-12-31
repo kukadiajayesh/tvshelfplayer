@@ -95,14 +95,14 @@ fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, 
       modifier = Modifier.zIndex(if (asked == ask.ordinal) 1f else 0f).then(if (ask == Ask.Host) Modifier.focusRequester(first) else Modifier).onFocusChanged { if (it.hasFocus) asked = ask.ordinal },
     ) { isFocused, text ->
       val scale by animateFloatAsState(if (isFocused && !layout.isNarrow) 1.035f else 1f, settling(), label = "scale")
-      val shape = RoundedCornerShape(20.dp)
-      val ink = if (isFocused) Night else Color.White
+      val shape = rowShape(ask.ordinal, Ask.entries.size)
+      val ink = fieldInk(isFocused)
       val row = Modifier.fillMaxWidth().graphicsLayer {
         scaleX = scale
         scaleY = scale
-        shadowElevation = if (isFocused) 14.dp.toPx() else 0f
+        shadowElevation = if (isFocused && !Look.isMaterial) 14.dp.toPx() else 0f
         this.shape = shape
-      }.background(if (isFocused) Color.White else Color.Transparent, shape).padding(horizontal = 20.dp)
+      }.fieldFrame(isFocused, shape, if (Look.isMaterial) Panel.List.warm else Color.Transparent).padding(horizontal = 20.dp)
       if (layout.isNarrow) Column(row.padding(vertical = 10.dp)) {
         Text(ask.label, style = Type.Note, color = ink.copy(alpha = 0.76f))
         text()
@@ -146,12 +146,12 @@ fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, 
     val ask = Ask.entries[asked]
     Column(modifier.panel(Panel.Menu, RoundedCornerShape(26.dp)).padding(horizontal = 24.dp, vertical = 22.dp)) {
       Text(ask.title, style = Type.Section.copy(fontWeight = FontWeight.Bold))
-      Text(ask.help, Modifier.padding(top = 8.dp), style = Type.Body, color = Color.White.copy(alpha = 0.92f))
+      Text(ask.help, Modifier.padding(top = 8.dp), style = Type.Body, color = Ink.copy(alpha = 0.92f))
       if (ask == Ask.Host) Column(Modifier.padding(top = 16.dp).fillMaxWidth().background(Night, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 12.dp)) {
         val mono = Type.Note.copy(fontFamily = FontFamily.Monospace, fontSize = Type.Note.fontSize * 0.92f)
         Text("C:\\> ipconfig", Modifier.padding(horizontal = 6.dp), style = mono, color = Quiet, maxLines = 1)
         Text("Subnet Mask    255.255.255.0", Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = mono, color = Quiet, maxLines = 1)
-        Text("IPv4 Address   192.168.1.20", Modifier.background(Color.White, RoundedCornerShape(7.dp)).padding(horizontal = 6.dp, vertical = 2.dp), style = mono.copy(fontWeight = FontWeight.Bold), color = Night, maxLines = 1)
+        Text("IPv4 Address   192.168.1.20", Modifier.background(Lit, RoundedCornerShape(7.dp)).padding(horizontal = 6.dp, vertical = 2.dp), style = mono.copy(fontWeight = FontWeight.Bold), color = OnLit, maxLines = 1)
       }
     }
   }

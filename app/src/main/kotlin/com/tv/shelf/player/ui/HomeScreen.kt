@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,7 +88,8 @@ fun HomeScreen(state: LibraryState, all: AllInOne, films: Films, progress: Map<S
   }
   if (featured != null) LoadPictures(featured)
   val content = remember(state, films, progress, featured, started, recent) { HomeContent(state, all, films, progress, featured, started, recent) }
-  val layout = LocalLayout.current
+  val screen = LocalLayout.current
+  val layout = if (Look.isMaterial && !screen.isNarrow) screen.besideRail() else screen
   // One list for every shape of the screen, so that turning a phone keeps the place in it.
   val list = rememberLazyListState()
   // That also changes how many films fit in a row. The same films stay in view, not the same row number.
@@ -97,7 +99,8 @@ fun HomeScreen(state: LibraryState, all: AllInOne, films: Films, progress: Map<S
     if (row > 0 && columns != layout.columns) list.scrollToItem(content.parts.size + row * columns / layout.columns)
     columns = layout.columns
   }
-  if (layout.isNarrow) NarrowHome(content, actions, list) else WideHome(content, actions, list)
+  if (screen.isNarrow) NarrowHome(content, actions, list)
+  else CompositionLocalProvider(LocalLayout provides layout) { WideHome(content, actions, list, screen.railWidth) }
 }
 
 /** Something to go on with: exactly this copy, not just any of the film. */
@@ -195,6 +198,8 @@ private fun Tile(icon: ImageVector, text: String, onClick: () -> Unit, modifier:
 /** Remembers the focused card, so coming back to a screen lands where the viewer left it. */
 class FocusMemory(val initial: String?, private val onFocused: (String) -> Unit) {
   var isPlaced = false
+  /** Leads back to the card that had the selection last. */
+  var last: FocusRequester? = null
   fun focused(key: String) = onFocused(key)
 }
 
@@ -214,5 +219,9 @@ fun Modifier.remembered(memory: FocusMemory, key: String, always: Boolean = fals
       if (always || needsFocus()) requester.requestFocus()
     }
   }
-  return focusRequester(requester).onFocusChanged { if (it.hasFocus) memory.focused(key) }
+  return focusRequester(requester).onFocusChanged {
+    if (!it.hasFocus) return@onFocusChanged
+    memory.last = requester
+    memory.focused(key)
+  }
 }

@@ -6,7 +6,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -19,15 +21,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -94,26 +102,42 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
     "Uses the Google account on this device. The app can read your files, never change them.", driveProblem != null, onClick = onDrive,
   )
   val playing = Setting("player", Icons.Film, "Video player", player, if (player == APP_NAME) "$player, built in" else player, "What opens when you play something. Other players on this device work too.", onClick = onPlayer)
-  val glass = LocalContext.current.app.glass
-  val isForced = glass.isForced
+  val look = LocalContext.current.app.look
+  val isForced = look.isGlassForced
   val frost = Setting(
     "glass", Icons.Glass, "Frosted glass", if (isForced) "Always on" else "Automatic",
     if (isForced) "Always on" else if (LocalCanFrost.current) "Automatic, on for this device" else "Automatic, off for this device",
     if (isForced) "Panels blur what is behind them. If moving around feels slow, switch back to automatic." else "Automatic follows what this device recommends. Switch it to always on to have frosted glass anyway. That can be slower.",
     isSwitch = true,
-  ) { glass.isForced = !isForced }
-  val others = listOfNotNull(playing, frost.takeIf { GlassChoice.isPossible })
+  ) { look.isGlassForced = !isForced }
+  val design = Setting(
+    "design", Icons.Look, "Design", if (look.isMaterial) "Material" else "Glass", if (look.isMaterial) "Material 3 Expressive" else "Glass",
+    if (look.isMaterial) "Warm colors, and shapes that change with the selection. Press to go back to glass." else "Panels of glass over the picture of a film. Press for Material 3 Expressive, with warm colors and changing shapes.",
+    isSwitch = true,
+  ) { look.isMaterial = !look.isMaterial }
+  // There is no glass in Material.
+  val others = listOfNotNull(playing, design, frost.takeIf { LookChoice.canBlur && !look.isMaterial })
   val settings = pcs + google + add + others
   var selected by remember { mutableStateOf(focus.initial) }
+  // The other design is made of other parts, and the selection would be lost with the old ones.
+  val requesters = remember(settings.map { it.key }) { settings.associate { it.key to FocusRequester() } }
+  val needsFocus = rememberNeedsFocus()
+  var shownDesign by remember { mutableStateOf(look.isMaterial) }
+  LaunchedEffect(look.isMaterial) {
+    if (shownDesign == look.isMaterial) return@LaunchedEffect
+    shownDesign = look.isMaterial
+    withFrameNanos {}
+    if (needsFocus()) requesters["design"]?.requestFocus()
+  }
   val shown = settings.firstOrNull { it.key == selected } ?: settings.first()
 
   @Composable
-  fun Row(setting: Setting) = SettingRow(setting, Modifier.remembered(focus, setting.key).onFocusChanged { if (it.hasFocus) selected = setting.key }, isFull = !LocalLayout.current.isTv)
+  fun Row(setting: Setting, index: Int, count: Int) = SettingRow(setting, rowShape(index, count), Modifier.focusRequester(requesters.getValue(setting.key)).remembered(focus, setting.key).onFocusChanged { if (it.hasFocus) selected = setting.key }, isFull = !LocalLayout.current.isTv)
 
   @Composable
   fun Lists(modifier: Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-    PanelList { (pcs + google + add).forEach { Row(it) } }
-    PanelList { others.forEach { Row(it) } }
+    PanelList { (pcs + google + add).let { all -> all.forEachIndexed { index, it -> Row(it, index, all.size) } } }
+    PanelList { others.forEachIndexed { index, it -> Row(it, index, others.size) } }
   }
 
   AmbientBackground()
@@ -146,8 +170,8 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
         Column {
           Icon(setting.icon, null, Modifier.offset(x = (-9).dp).size(76.dp))
           Text(setting.name, Modifier.padding(top = 14.dp), style = Type.Title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-          Text(setting.status, Modifier.padding(top = 6.dp), style = Type.Button, color = if (setting.isProblem) Alarm else Color.White, maxLines = 5, overflow = TextOverflow.Ellipsis)
-          Text(setting.about, Modifier.padding(top = 10.dp), style = Type.Body, color = Color.White.copy(alpha = 0.84f))
+          Text(setting.status, Modifier.padding(top = 6.dp), style = Type.Button, color = if (setting.isProblem) Alarm else Ink, maxLines = 5, overflow = TextOverflow.Ellipsis)
+          Text(setting.about, Modifier.padding(top = 10.dp), style = Type.Body, color = Ink.copy(alpha = 0.84f))
         }
       }
     }
@@ -157,21 +181,25 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
 
 @Composable
 fun PanelList(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
-  Column(modifier.fillMaxWidth().panel(Panel.List, RoundedCornerShape(26.dp)).padding(6.dp), content = content)
+  if (Look.isMaterial) Column(modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), content = content)
+  else Column(modifier.fillMaxWidth().panel(Panel.List, RoundedCornerShape(26.dp)).padding(6.dp), content = content)
 
 @Composable
-private fun SettingRow(setting: Setting, modifier: Modifier, isFull: Boolean) {
-  Pressable(setting.onClick, modifier.fillMaxWidth().heightIn(min = 66.dp), RoundedCornerShape(20.dp), rest = null, lift = 1.03f) {
+private fun SettingRow(setting: Setting, shape: CornerBasedShape, modifier: Modifier, isFull: Boolean) {
+  Pressable(setting.onClick, modifier.fillMaxWidth().heightIn(min = 66.dp), shape, rest = Panel.List.takeIf { Look.isMaterial }, lift = 1.03f) {
     val ink = LocalContentColor.current
-    val alarm = if (setting.isProblem && ink == Color.White) Alarm else ink
+    val alarm = if (setting.isProblem && ink == Ink) Alarm else ink
     Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-      Icon(setting.icon, null, Modifier.size(26.dp))
+      if (Look.isMaterial) Box(Modifier.size(44.dp).background(Panel.Button.warm, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) { Icon(setting.icon, null, Modifier.size(24.dp)) }
+      else Icon(setting.icon, null, Modifier.size(26.dp))
       if (isFull) Column(Modifier.weight(1f)) {
         Text(setting.name, style = Type.Row)
-        Text(setting.status, Modifier.padding(top = 5.dp), style = Type.Note, color = if (ink != Color.White) ink else if (setting.isProblem) Alarm else Quiet)
+        Text(setting.status, Modifier.padding(top = 5.dp), style = Type.Note, color = if (ink != Ink) ink else if (setting.isProblem) Alarm else Quiet)
       } else {
         Text(setting.name, Modifier.weight(1f), style = Type.Row, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(setting.short, style = Type.Button, color = alarm, maxLines = 1)
+        if (Look.isMaterial && setting.short.isNotEmpty()) Text(
+          setting.short, Modifier.background(if (setting.isProblem) Warm.Bad else Panel.Button.warm, CircleShape).padding(horizontal = 14.dp, vertical = 6.dp), style = Type.Meta, color = if (setting.isProblem) Warm.OnBad else Ink, maxLines = 1,
+        ) else Text(setting.short, style = Type.Button, color = alarm, maxLines = 1)
       }
       if (!setting.isSwitch) Icon(Icons.Forward, null, Modifier.size(18.dp))
     }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -33,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -41,6 +43,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import com.tv.shelf.player.R
 import com.tv.shelf.player.data.Folder
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.movies.infoKey
@@ -85,8 +89,9 @@ fun NarrowHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
     LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = 100.dp + layout.safeBottom), verticalArrangement = Arrangement.spacedBy(16.dp)) {
       item(key = "top") {
         Column {
+          if (Look.isMaterial) Text(stringResource(R.string.app_name), Modifier.padding(start = EdgeH, end = EdgeH, top = EdgeTop, bottom = 12.dp), style = Type.Title)
           if (home.featured != null) FilmPager(home, home.featured, actions, (layout.height * 0.64f).coerceIn(380.dp, 600.dp))
-          else Spacer(Modifier.height(EdgeTop))
+          else if (!Look.isMaterial) Spacer(Modifier.height(EdgeTop))
           Row(Modifier.padding(start = EdgeH, end = EdgeH, top = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             val news = home.state.news
             Text(news.text, Modifier.weight(1f), style = Type.Note, color = if (news.isProblem) Alarm else Quiet)
@@ -139,6 +144,7 @@ fun NarrowHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
 /** The pages stay under the finger, go on at the speed they are let go with, and can be caught again on the way. */
 @Composable
 private fun FilmPager(home: HomeContent, featured: Featured, actions: HomeActions, height: Dp) {
+  val isMaterial = Look.isMaterial
   val pager = rememberPagerState(featured.index) { featured.films.size }
   val movies = LocalMovies.current
   val scope = rememberCoroutineScope()
@@ -146,17 +152,21 @@ private fun FilmPager(home: HomeContent, featured: Featured, actions: HomeAction
   // Not from here: the pager starting to move pauses this, and that would stop it again.
   AutoAdvance(featured, pager.isScrollInProgress) { scope.launch { pager.animateScrollToPage((pager.settledPage + 1) % featured.films.size, animationSpec = settling()) } }
   Box(Modifier.fillMaxWidth().height(height)) {
-    HorizontalPager(pager, Modifier.fillMaxSize(), flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = settling()), key = { featured.films.getOrNull(it)?.id ?: it }) { page ->
+    HorizontalPager(
+      pager, Modifier.fillMaxSize().padding(bottom = if (isMaterial) 32.dp else 0.dp),
+      // In Material the films are cards, and a little of the next one shows.
+      contentPadding = PaddingValues(start = if (isMaterial) EdgeH else 0.dp, end = if (isMaterial) 56.dp else 0.dp), pageSpacing = if (isMaterial) 8.dp else 0.dp,
+      flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = settling()), key = { featured.films.getOrNull(it)?.id ?: it }) { page ->
       val film = featured.films.getOrNull(page) ?: return@HorizontalPager
       val info = movies[film.infoKey]
       val (name, year) = nameAndYear(film, info)
-      Box(Modifier.fillMaxSize().clickable(null, indication = null, role = Role.Button) { actions.onFilm(film) }.semantics { contentDescription = name }) {
+      Box(Modifier.fillMaxSize().then(if (isMaterial) Modifier.clip(RoundedCornerShape(40.dp)) else Modifier).clickable(null, indication = null, role = Role.Button) { actions.onFilm(film) }.semantics { contentDescription = name }) {
         val picture = featured.picture(film)
         if (picture != null) FullPicture(remember(picture) { picture.asImageBitmap() })
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Night.copy(alpha = 0.3f), 0.24f to Color.Transparent, 0.4f to Color.Transparent, 0.82f to Night.copy(alpha = 0.8f), 1f to Night)))
         Column(Modifier.align(Alignment.BottomCenter).padding(start = 24.dp, end = 24.dp, bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
           Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(name, style = Type.fitting(name, Type.Page), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(name, style = if (isMaterial) Type.Title else Type.fitting(name, Type.Page), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(listOfNotNull(year, info?.stars, film.details).joinToString(" · "), Modifier.padding(top = 6.dp), style = Type.Meta, color = Quiet, maxLines = 1)
           }
           val left = home.films.progress(film, home.progress)?.takeIf { it.isResumable }?.status()
@@ -182,7 +192,7 @@ private class Place(val name: String, val icon: ImageVector, val isCurrent: Bool
 private fun BoxScope.BottomBar(places: List<Place>) {
   val spots = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
   Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp + LocalLayout.current.safeBottom).height(64.dp).panel(Panel.Bar, CircleShape).padding(5.dp)) {
-    places.firstOrNull { it.isCurrent }?.let { spots[it.name] }?.let { (left, width) -> Marker(left, width, isLit = false) }
+    places.firstOrNull { it.isCurrent }?.let { spots[it.name] }?.let { (left, width) -> Marker(left, width, isLit = Look.isMaterial) }
     Row {
       places.forEach { place ->
         Column(
@@ -192,8 +202,9 @@ private fun BoxScope.BottomBar(places: List<Place>) {
             .semantics { selected = place.isCurrent },
           horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
         ) {
-          Icon(place.icon, null, Modifier.size(23.dp))
-          Text(place.name, style = Type.Tab)
+          val ink = if (Look.isMaterial && place.isCurrent) OnLit else Ink
+          Icon(place.icon, null, Modifier.size(23.dp), tint = ink)
+          Text(place.name, style = Type.Tab, color = ink)
         }
       }
     }

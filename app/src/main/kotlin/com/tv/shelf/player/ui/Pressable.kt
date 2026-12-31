@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -23,7 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -47,7 +48,7 @@ import androidx.tv.material3.Text
 fun Pressable(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
-  shape: Shape = CircleShape,
+  shape: CornerBasedShape = CircleShape,
   rest: Panel? = Panel.Button,
   lift: Float = 1.06f,
   isMain: Boolean = false,
@@ -55,6 +56,7 @@ fun Pressable(
   role: Role = Role.Button,
   content: @Composable BoxScope.() -> Unit,
 ) {
+  if (Look.isMaterial) return MaterialPressable(onClick, modifier, shape, rest, lift, isMain, label, role, content)
   val events = remember { MutableInteractionSource() }
   val isFocused by events.collectIsFocusedAsState()
   val isPressed by events.collectIsPressedAsState()
@@ -73,13 +75,54 @@ fun Pressable(
         this.shape = shape
       }
       .then(if (rest != null) Modifier.panel(rest, shape) else Modifier)
-      .drawBehind { if (light.value > 0f) drawOutline(shape.createOutline(size, layoutDirection, this), Color.White, alpha = light.value) }
+      .drawBehind { if (light.value > 0f) drawOutline(shape.createOutline(size, layoutDirection, this), Lit, alpha = light.value) }
       .clickable(events, indication = null, role = role, onClick = onClick)
       .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
     contentAlignment = Alignment.Center,
   ) {
-    CompositionLocalProvider(LocalContentColor provides if (isLit) Night else Color.White) {
+    CompositionLocalProvider(LocalContentColor provides if (isLit) OnLit else Ink) {
       // The label says it all. A screen reader would otherwise read out the text as well.
+      if (label == null) content() else Box(Modifier.clearAndSetSemantics {}, contentAlignment = Alignment.Center, content = content)
+    }
+  }
+}
+
+/**
+ * The same in Material. A button that is selected turns amber and less round. Something larger, and the main button,
+ * which is amber anyway, get a ring instead, and a different shape too.
+ */
+@Composable
+private fun MaterialPressable(
+  onClick: () -> Unit, modifier: Modifier, shape: CornerBasedShape, rest: Panel?, lift: Float, isMain: Boolean, label: String?, role: Role,
+  content: @Composable BoxScope.() -> Unit,
+) {
+  val events = remember { MutableInteractionSource() }
+  val isFocused by events.collectIsFocusedAsState()
+  val isPressed by events.collectIsPressedAsState()
+  val isRound = shape === CircleShape
+  val hasRing = !isRound || isMain
+  val scale = animateFloatAsState(if (isPressed) 0.96f else if (isFocused) 1f + (lift - 1f) * 0.5f else 1f, bouncing(), label = "scale")
+  val light = animateFloatAsState(if (isFocused) 1f else 0f, tween(120), label = "light")
+  val change = animateFloatAsState(if (isFocused || isPressed) 1f else 0f, bouncing(), label = "shape")
+  val base = if (isMain) Lit else rest?.warm ?: Color.Transparent
+  Box(
+    modifier
+      .zIndex(if (isFocused) 1f else 0f)
+      .graphicsLayer {
+        scaleX = scale.value
+        scaleY = scale.value
+      }
+      .drawBehind {
+        val outline = morphed(shape, if (isRound) 14.dp else 32.dp, change.value)
+        val path = Path().apply { addRoundRect(outline) }
+        drawPath(path, base)
+        if (hasRing) drawRing(outline, light.value) else if (light.value > 0f) drawPath(path, Lit, alpha = light.value)
+      }
+      .clickable(events, indication = null, role = role, onClick = onClick)
+      .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
+    contentAlignment = Alignment.Center,
+  ) {
+    CompositionLocalProvider(LocalContentColor provides if (isMain || isFocused && !hasRing) OnLit else Ink) {
       if (label == null) content() else Box(Modifier.clearAndSetSemantics {}, contentAlignment = Alignment.Center, content = content)
     }
   }

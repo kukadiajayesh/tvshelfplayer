@@ -5,7 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -83,6 +86,7 @@ fun FilmScreen(film: Video, info: MovieInfo?, all: AllInOne, films: Films, progr
   LaunchedEffect(picture) { if (picture != null) ambience.picture = picture }
   if (LocalLayout.current.isNarrow) NarrowFilm(film, info, picture, copies, actions)
   else WideFilm(film, info, copies, actions) {
+    if (Look.isMaterial) return@WideFilm CornerPicture(remember(picture) { picture?.asImageBitmap() }, bottom = 0.55f)
     if (picture != null) FullPicture(remember(picture) { picture.asImageBitmap() })
     Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to shadeOf(0.9f), 0.38f to shadeOf(0.8f), 0.56f to shadeOf(0.46f), 0.8f to Color.Transparent)))
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to shadeOf(0.82f))))
@@ -91,7 +95,7 @@ fun FilmScreen(film: Video, info: MovieInfo?, all: AllInOne, films: Films, progr
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun WideFilm(film: Video, info: MovieInfo?, copies: List<CopyText>, actions: PlayActions, picture: @Composable () -> Unit) {
+private fun WideFilm(film: Video, info: MovieInfo?, copies: List<CopyText>, actions: PlayActions, picture: @Composable BoxScope.() -> Unit) {
   val first = remember { FocusRequester() }
   val withButton = remember { FocusRequester() }
   FocusFirst(first)
@@ -112,7 +116,7 @@ private fun WideFilm(film: Video, info: MovieInfo?, copies: List<CopyText>, acti
       Column(Modifier.fillMaxSize().padding(top = EdgeTop, bottom = EdgeBottom), verticalArrangement = Arrangement.Bottom) {
         // Scrolls where there is little room, such as on a phone on its side.
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState(), reverseScrolling = true).padding(horizontal = EdgeH), verticalArrangement = Arrangement.Bottom) {
-          About(film, info, Modifier.widthIn(max = 480.dp), isWide = true)
+          About(film, info, Modifier.widthIn(max = if (Look.isMaterial) besidePicture else 480.dp), isWide = true)
           // What scrolls is cut off at its edge, so the selected button needs room below to grow.
           Row(Modifier.padding(top = 22.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             val best = copies.first()
@@ -181,18 +185,32 @@ fun About(video: Video, info: MovieInfo?, modifier: Modifier = Modifier, isWide:
 fun About(name: String, facts: List<String>, info: MovieInfo?, modifier: Modifier = Modifier, isWide: Boolean) {
   Column(modifier) {
     Text(name, style = Type.fitting(name, if (isWide && !LocalLayout.current.isLow) Type.Giant else Type.Hero), maxLines = 2, overflow = TextOverflow.Ellipsis)
-    Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-      Text(facts.joinToString(" · "), style = Type.Meta, color = Color.White.copy(alpha = 0.84f))
+    if (Look.isMaterial) Facts(facts, info)
+    else Row(Modifier.padding(top = 12.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+      Text(facts.joinToString(" · "), style = Type.Meta, color = Ink.copy(alpha = 0.84f))
       val stars = info?.rating
       if (stars != null) {
         if (facts.isNotEmpty()) Text("·", style = Type.Meta, color = Quiet)
-        Icon(Icons.Star, null, Modifier.size(15.dp), tint = Color.White.copy(alpha = 0.84f))
-        Text("${info.stars?.removePrefix("★ ")} on TMDB", style = Type.Meta, color = Color.White.copy(alpha = 0.84f))
+        Icon(Icons.Star, null, Modifier.size(15.dp), tint = Ink.copy(alpha = 0.84f))
+        Text("${info.stars?.removePrefix("★ ")} on TMDB", style = Type.Meta, color = Ink.copy(alpha = 0.84f))
       }
     }
     if (!info?.description.isNullOrEmpty()) {
-      Text(info.description, Modifier.padding(top = 10.dp), style = Type.Lead, color = Color.White.copy(alpha = 0.94f), maxLines = if (isWide) 4 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
+      Text(info.description, Modifier.padding(top = 10.dp), style = Type.Lead, color = Ink.copy(alpha = 0.94f), maxLines = if (isWide) 4 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
     }
+  }
+}
+
+/** Each on a surface of its own, the rating first. */
+@Composable
+private fun Facts(facts: List<String>, info: MovieInfo?) {
+  FlowRow(Modifier.padding(top = 14.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+    val stars = info?.stars
+    if (stars != null) Row(Modifier.background(Warm.Fresh, CircleShape).padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+      Icon(Icons.Star, null, Modifier.size(15.dp), tint = Warm.OnFresh)
+      Text("${stars.removePrefix("★ ")} on TMDB", style = Type.Meta, color = Warm.OnFresh)
+    }
+    facts.forEach { Text(it, Modifier.background(Warm.Raised, CircleShape).padding(horizontal = 14.dp, vertical = 6.dp), style = Type.Meta) }
   }
 }
 

@@ -1,9 +1,9 @@
 package com.tv.shelf.player.ui
 
-import android.content.SharedPreferences
 import android.os.Build
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
@@ -42,20 +42,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.core.content.edit
 import com.tv.shelf.player.app
 import java.util.function.Consumer
 import kotlin.math.roundToInt
 
-/** What a panel is made of: tinted frosted glass, or a [solid] color where the device cannot do that. */
-enum class Panel(val tint: Color, val solid: Color) {
-  Bar(Color(0x9E262830), Color(0xFF24262E)),
-  List(Color(0x99242830), Color(0xFF20232A)),
-  Button(Color(0xB83A3C46), Color(0xFF3A3C46)),
-  Card(Color(0xA82C2F38), Color(0xFF2A2D35)),
-  Menu(Color(0xBD282B34), Color(0xFF2A2D36)),
+/** What a panel is made of: tinted frosted glass, or a [solid] color where the device cannot do that. In Material it is a [warm] one. */
+enum class Panel(val tint: Color, val solid: Color, val warm: Color) {
+  Bar(Color(0x9E262830), Color(0xFF24262E), Warm.High),
+  List(Color(0x99242830), Color(0xFF20232A), Warm.Low),
+  Button(Color(0xB83A3C46), Color(0xFF3A3C46), Warm.High),
+  Card(Color(0xA82C2F38), Color(0xFF2A2D35), Warm.Raised),
+  Menu(Color(0xBD282B34), Color(0xFF2A2D36), Warm.High),
   /** A film cannot be blurred, so hardly anything of it may show through. */
-  OverFilm(Color(0xF0282B34), Color(0xFF2A2D36)),
+  OverFilm(Color(0xF0282B34), Color(0xFF2A2D36), Color(0xF03A342B));
+
+  /** For what is not made of glass anyway. */
+  val fill get() = if (Look.isMaterial) warm else solid
 }
 
 val LocalCanFrost = staticCompositionLocalOf { false }
@@ -65,24 +67,7 @@ val LocalCanFrost = staticCompositionLocalOf { false }
  * no if the maker found them too slow for it, as many TVs, or while they save battery.
  */
 @Composable
-fun rememberCanFrost(): Boolean = if (Build.VERSION.SDK_INT >= 31) rememberIsBlurEnabled() || LocalContext.current.app.glass.isForced else false
-
-/** Whether the viewer wants frosted glass even where the device advises against it. It may be slow there. */
-class GlassChoice(private val saved: SharedPreferences) {
-  private var current by mutableStateOf(saved.getBoolean(FORCED, false))
-  var isForced: Boolean
-    get() = current
-    set(value) {
-      current = value
-      saved.edit { putBoolean(FORCED, value) }
-    }
-
-  companion object {
-    private const val FORCED = "force-glass"
-    /** Nothing before Android 12 can blur at all. */
-    val isPossible = Build.VERSION.SDK_INT >= 31
-  }
-}
+fun rememberCanFrost(): Boolean = if (Build.VERSION.SDK_INT >= 31) rememberIsBlurEnabled() || LocalContext.current.app.look.isGlassForced else false
 
 @RequiresApi(31)
 @Composable
@@ -133,6 +118,7 @@ fun Layered(behind: @Composable BoxScope.() -> Unit, modifier: Modifier = Modifi
 /** Draws a panel behind the content. What sticks out of it, such as a selected row, is not cut off. */
 @Composable
 fun Modifier.panel(panel: Panel, shape: Shape): Modifier {
+  if (Look.isMaterial) return background(panel.warm, shape)
   val canFrost = LocalCanFrost.current
   // Without anything to blur, over a film or a picture that is out of focus already, the tint is all it takes.
   val behind = LocalBehind.current.takeIf { canFrost }

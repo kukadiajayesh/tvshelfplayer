@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,8 +37,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Paint
@@ -54,6 +59,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.zIndex
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
@@ -115,7 +121,7 @@ fun FolderCard(folder: Folder, onClick: () -> Unit, modifier: Modifier = Modifie
 @Composable
 fun SeriesCard(series: Series, onClick: () -> Unit, modifier: Modifier = Modifier) {
   val info = LocalMovies.current[series.infoKey]
-  PictureCard(info?.title ?: series.name, series.summary, series.episodes.first().video, info?.backdrop, onClick, modifier, stars = info?.stars)
+  PictureCard(info?.title ?: series.name, series.summary, series.episodes.first().video, info?.backdrop, onClick, modifier, stars = info?.stars, isStack = true)
 }
 
 /** A picture that rises when it is selected, with its name below. */
@@ -131,20 +137,24 @@ private fun PictureCard(
   icon: ImageVector? = null,
   corner: Dp = 12.dp,
   stars: String? = null,
+  /** Stands for several. Material shows that with an edge of the next one behind it. */
+  isStack: Boolean = false,
   /** For OK or a finger held down. */
   onHold: (() -> Unit)? = null,
 ) {
   val events = remember { MutableInteractionSource() }
   val isFocused by events.collectIsFocusedAsState()
   val isPressed by events.collectIsPressedAsState()
+  val isMaterial = Look.isMaterial
   // Only read while drawing. Composing anew for every frame is too much for a slow TV.
-  val scale = animateFloatAsState(if (isPressed) 0.97f else if (isFocused) 1.12f else 1f, if (isPressed) tween(90) else settling(), label = "scale")
+  val change = animateFloatAsState(if (isMaterial && isFocused) 1f else 0f, bouncing(), label = "shape")
+  val scale = animateFloatAsState(if (isPressed) 0.97f else if (isFocused) (if (isMaterial) 1.06f else 1.12f) else 1f, if (isPressed) tween(90) else settling(), label = "scale")
   val light = animateFloatAsState(if (isFocused) 1f else 0f, tween(200), label = "light")
-  val shape = RoundedCornerShape(corner)
+  val shape = RoundedCornerShape(if (isMaterial) 18.dp else corner)
   val picture = rememberPicture(video, backdrop)
   // Only for the one that is selected.
   val soft by produceState<Bitmap?>(null, picture, isFocused) {
-    if (isFocused && picture != null) value = withContext(Dispatchers.Default) { soften(picture) }
+    if (isFocused && picture != null && !isMaterial) value = withContext(Dispatchers.Default) { soften(picture) }
   }
   Column(modifier.zIndex(if (isFocused) 1f else 0f)) {
     Box(
@@ -153,9 +163,17 @@ private fun PictureCard(
           scaleX = scale.value
           scaleY = scale.value
         }
-        .glow(soft, corner) { light.value }
-        .clip(shape)
-        .background(Panel.Button.solid)
+        .then(
+          if (!isMaterial) Modifier.glow(soft, corner) { light.value }.clip(shape)
+          else Modifier.drawBehind {
+            if (isStack) drawRoundRect(Warm.Chosen, Offset(22.dp.toPx(), -7.dp.toPx()), Size(size.width - 44.dp.toPx(), 30.dp.toPx()), CornerRadius(14.dp.toPx()))
+            drawRing(morphed(shape, 32.dp, change.value), light.value)
+          }.graphicsLayer {
+            this.shape = RoundedCornerShape(lerp(18.dp, 32.dp, change.value).coerceAtLeast(0.dp))
+            clip = true
+          }
+        )
+        .background(Panel.Button.fill)
         .combinedClickable(events, indication = null, role = Role.Button, onLongClickLabel = "Delete".takeIf { onHold != null }, onLongClick = onHold, onClick = onClick)
         .semantics { contentDescription = listOfNotNull(title, note, stars?.let { "rated ${it.removePrefix("★ ")}" }).joinToString() }
     ) {
@@ -166,7 +184,7 @@ private fun PictureCard(
             Modifier.fillMaxSize().drawWithContent {
               drawContent()
               // Light that falls on it from the top left.
-              if (light.value > 0f) drawRect(Brush.linearGradient(0f to Color.White.copy(alpha = 0.3f), 0.34f to Color.White.copy(alpha = 0.05f), 0.5f to Color.Transparent), alpha = light.value)
+              if (light.value > 0f && !isMaterial) drawRect(Brush.linearGradient(0f to Color.White.copy(alpha = 0.3f), 0.34f to Color.White.copy(alpha = 0.05f), 0.5f to Color.Transparent), alpha = light.value)
             },
             contentScale = ContentScale.Crop,
           )
@@ -178,12 +196,12 @@ private fun PictureCard(
     }
     Column(Modifier.padding(top = 14.dp).clearAndSetSemantics {}) {
       // What does not fit passes by, but only where the viewer is.
-      Text(title, if (isFocused) Modifier.basicMarquee() else Modifier, style = Type.Card, color = if (isFocused) Color.White else Color.White.copy(alpha = 0.84f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(title, if (isFocused) Modifier.basicMarquee() else Modifier, style = Type.Card, color = if (isFocused) Ink else Ink.copy(alpha = 0.84f), maxLines = 1, overflow = TextOverflow.Ellipsis)
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         // What TMDB's visitors think of it.
         if (stars != null) {
           Icon(Icons.Star, null, Modifier.size(13.dp), tint = Gold)
-          Text(stars.removePrefix("★ "), Modifier.padding(end = 4.dp), style = Type.Note, color = Color.White.copy(alpha = 0.84f), maxLines = 1)
+          Text(stars.removePrefix("★ "), Modifier.padding(end = 4.dp), style = Type.Note, color = Ink.copy(alpha = 0.84f), maxLines = 1)
         }
         val mark = if (progress?.isWatched == true) Icons.Check else icon
         if (mark != null) Icon(mark, null, Modifier.size(14.dp), tint = Quiet)
@@ -226,8 +244,11 @@ private val glowing by lazy {
 @Composable
 private fun ProgressLine(fraction: Float, modifier: Modifier) {
   Box(modifier.fillMaxWidth().height(40.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f)))), contentAlignment = Alignment.BottomCenter) {
-    Box(Modifier.padding(horizontal = 12.dp, vertical = 11.dp).fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.36f))) {
-      Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(Color.White, CircleShape))
+    if (Look.isMaterial) return@Box Spacer(Modifier.padding(horizontal = 16.dp, vertical = 9.dp).fillMaxWidth().height(12.dp).drawWithCache {
+      onDrawBehind { drawWave(fraction, Offset.Zero, size, 4.dp) }
+    })
+    Box(Modifier.padding(horizontal = 12.dp, vertical = 11.dp).fillMaxWidth().height(4.dp).clip(CircleShape).background(Ink.copy(alpha = 0.36f))) {
+      Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(Ink, CircleShape))
     }
   }
 }

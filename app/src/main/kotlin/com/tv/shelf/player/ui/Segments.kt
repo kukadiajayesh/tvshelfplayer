@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.Role
@@ -60,7 +61,7 @@ fun Segments(names: List<String>, selected: Int, onSelect: (Int) -> Unit, modifi
             .padding(horizontal = 18.dp),
           contentAlignment = Alignment.Center,
         ) {
-          Text(name, style = Type.Meta, color = if (isSelected && hasFocus) Night else Color.White, maxLines = 1)
+          Text(name, style = Type.Meta, color = if (isSelected && hasFocus) OnLit else Ink, maxLines = 1)
         }
       }
     }
@@ -73,5 +74,9 @@ fun Marker(left: Float, width: Float, isLit: Boolean) {
   val x = animateFloatAsState(left, settling(), label = "left")
   val w = animateFloatAsState(width, settling(), label = "width")
   val light = animateFloatAsState(if (isLit) 1f else 0.2f, tween(120), label = "light")
-  Box(Modifier.fillMaxHeight().drawBehind { drawRoundRect(Color.White, Offset(x.value, 0f), Size(w.value, size.height), CornerRadius(size.height / 2), alpha = light.value) })
+  Box(Modifier.fillMaxHeight().drawBehind { 
+    // Glass is only a little lighter there, Material has a color of its own for it.
+    val color = if (Look.isMaterial) lerp(Warm.Chosen, Lit, (light.value - 0.2f) / 0.8f) else Lit
+    drawRoundRect(color, Offset(x.value, 0f), Size(w.value, size.height), CornerRadius(size.height / 2), alpha = if (Look.isMaterial) 1f else light.value)
+   })
 }
