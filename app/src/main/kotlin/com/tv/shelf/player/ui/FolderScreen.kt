@@ -52,7 +52,7 @@ import com.tv.shelf.player.data.driveLetter
 import com.tv.shelf.player.data.isOnGoogleDrive
 import com.tv.shelf.player.movies.infoKey
 
-private val Folder.place get() = if (isOnGoogleDrive) "Google Drive" else "${driveLetter(share)?.let { "$it:" } ?: PcShare.name(share)}\\$path"
+internal val Folder.place get() = if (isOnGoogleDrive) "Google Drive" else "${driveLetter(share)?.let { "$it:" } ?: PcShare.name(share)}\\$path"
 
 /** This folder and all folders in it, each with how deep it is. */
 private fun Folder.tree(depth: Int = 0): List<Pair<Folder, Int>> = listOf(this to depth) + folders.flatMap { it.tree(depth + 1) }
@@ -136,6 +136,7 @@ fun FolderScreen(folder: Folder, all: AllInOne, progress: Map<String, Progress>,
           VideoCard(
             it, all.progress(it, progress), { onVideo(it) },
             (if (it.id == next?.id) Modifier.focusRequester(grid) else Modifier).remembered(focus, it.id).onFocusChanged { state -> if (state.hasFocus) selected = it },
+            onHold = holdToDelete(it),
             note = if (it.id == next?.id && all.progress(it, progress)?.isResumable != true && open.videos.size > 1) "Watch next · ${it.details}" else null,
           )
         }
@@ -146,9 +147,14 @@ fun FolderScreen(folder: Folder, all: AllInOne, progress: Map<String, Progress>,
 
 @Composable
 private fun FolderTitle(folder: Folder) {
-  Column(Modifier.padding(bottom = 4.dp)) {
-    Text(folder.name, style = Type.Title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    Text(breakable(folder.place), Modifier.padding(top = 2.dp), style = Type.Note, color = Quiet, maxLines = 2, overflow = TextOverflow.Ellipsis)
+  val delete = LocalDelete.current
+  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.weight(1f).padding(bottom = 4.dp)) {
+      Text(folder.name, style = Type.Title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      Text(breakable(folder.place), Modifier.padding(top = 2.dp), style = Type.Note, color = Quiet, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      if (folder.isDeletable && folder.videos.isNotEmpty()) DeleteHint("a video", Modifier.padding(top = 2.dp))
+    }
+    if (folder.isDeletable) RoundButton(Icons.Trash, "Delete the folder ${folder.name}", { delete(ToDelete(folder.name, folder = folder)) })
   }
 }
 
@@ -164,8 +170,8 @@ private fun NarrowFolder(folder: Folder, all: AllInOne, progress: Map<String, Pr
       horizontalArrangement = Arrangement.spacedBy(LocalLayout.current.gap), verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
       item(key = "title", span = { GridItemSpan(maxLineSpan) }) { FolderTitle(folder) }
-      items(folder.folders, key = { it.id }) { FolderCard(it, { onFolder(it) }) }
-      items(folder.videos, key = { it.id }) { VideoCard(it, all.progress(it, progress), { onVideo(it) }) }
+      items(folder.folders, key = { it.id }) { FolderCard(it, { onFolder(it) }, onHold = holdToDelete(it)) }
+      items(folder.videos, key = { it.id }) { VideoCard(it, all.progress(it, progress), { onVideo(it) }, onHold = holdToDelete(it)) }
     }
   }, Modifier.fillMaxSize()) {
     TopEdge(grid.canScrollBackward)

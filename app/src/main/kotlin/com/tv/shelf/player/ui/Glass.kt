@@ -1,5 +1,6 @@
 package com.tv.shelf.player.ui
 
+import android.content.SharedPreferences
 import android.os.Build
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
@@ -35,6 +36,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
+import com.tv.shelf.player.app
 import java.util.function.Consumer
 
 /** What a panel is made of: tinted frosted glass, or a [solid] color where the device cannot do that. */
@@ -55,7 +58,24 @@ val LocalCanFrost = staticCompositionLocalOf { false }
  * no if the maker found them too slow for it, as many TVs, or while they save battery.
  */
 @Composable
-fun rememberCanFrost(): Boolean = if (Build.VERSION.SDK_INT >= 31) rememberIsBlurEnabled() else false
+fun rememberCanFrost(): Boolean = if (Build.VERSION.SDK_INT >= 31) rememberIsBlurEnabled() || LocalContext.current.app.glass.isForced else false
+
+/** Whether the viewer wants frosted glass even where the device advises against it. It may be slow there. */
+class GlassChoice(private val saved: SharedPreferences) {
+  private var current by mutableStateOf(saved.getBoolean(FORCED, false))
+  var isForced: Boolean
+    get() = current
+    set(value) {
+      current = value
+      saved.edit { putBoolean(FORCED, value) }
+    }
+
+  companion object {
+    private const val FORCED = "force-glass"
+    /** Nothing before Android 12 can blur at all. */
+    val isPossible = Build.VERSION.SDK_INT >= 31
+  }
+}
 
 @RequiresApi(31)
 @Composable

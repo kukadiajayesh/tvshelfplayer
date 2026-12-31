@@ -112,7 +112,7 @@ fun NarrowFilm(film: Video, info: MovieInfo?, picture: Bitmap?, copies: List<Cop
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = 0.42f * sheet.raised }.background(Color.Black))
   }, Modifier.fillMaxSize()) {
     BackButton(Modifier.align(Alignment.TopStart))
-    CopiesSheet(sheet, copies, copy, { chosen = it })
+    CopiesSheet(sheet, nameAndYear(film, info).first, copies, copy, { chosen = it })
   }
 }
 
@@ -123,9 +123,10 @@ fun BackButton(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun BoxScope.CopiesSheet(sheet: AnchoredDraggableState<Boolean>, copies: List<CopyText>, chosen: CopyText, onChoose: (Int) -> Unit) {
+private fun BoxScope.CopiesSheet(sheet: AnchoredDraggableState<Boolean>, name: String, copies: List<CopyText>, chosen: CopyText, onChoose: (Int) -> Unit) {
   val layout = LocalLayout.current
   val density = LocalDensity.current
+  val delete = LocalDelete.current
   val scope = rememberCoroutineScope()
   var height by remember { mutableIntStateOf(0) }
   val head = with(density) { (SHEET_HEAD + layout.safeBottom).toPx() }
@@ -178,6 +179,7 @@ private fun BoxScope.CopiesSheet(sheet: AnchoredDraggableState<Boolean>, copies:
             Text(breakable(copy.paths), Modifier.padding(top = 3.dp), style = Type.Note, color = Quiet)
           }
           if (isChosen) Icon(Icons.Check, null, Modifier.size(24.dp))
+          if (copy.video.isDeletable) RoundButton(Icons.Trash, "Delete the copy on ${copy.source.removeSuffix(" + Drive")}, ${copy.video.details}", { delete(ToDelete(name, copy.video)) }, size = 44.dp)
         }
       }
     }

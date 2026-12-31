@@ -36,6 +36,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -43,12 +44,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -164,7 +168,7 @@ fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
     CompositionLocalProvider(LocalBringIntoViewSpec provides vertical) {
       LazyColumn(Modifier.fillMaxSize().then(if (layout.isTv) Modifier else Modifier.fadesUnderBar(list, layout.edgeTop + 44.dp)), list, contentPadding = PaddingValues(bottom = EdgeBottom)) {
         item(key = "top") {
-          if (featured != null) Part(0, "top") { Hero(home, featured, actions, heroHeight, focus, top) } else Spacer(Modifier.height(EdgeTop + 60.dp))
+          if (featured != null) Part(0, "top") { Hero(home, featured, actions, heroHeight, focus, top) { isFar } } else Spacer(Modifier.height(EdgeTop + 60.dp))
         }
         fun shelf(key: String, title: String, note: String?, requester: FocusRequester?, cards: LazyListScope.() -> Unit) = item(key = key) {
           Part(keys.indexOf(key), key) { Shelf(title, note, requester, cards) }
@@ -278,12 +282,15 @@ fun Shelf(title: String, note: String?, requester: FocusRequester? = null, cards
 }
 
 @Composable
-private fun Hero(home: HomeContent, featured: Featured, actions: HomeActions, height: Dp, focus: FocusMemory, first: FocusRequester) {
+private fun Hero(home: HomeContent, featured: Featured, actions: HomeActions, height: Dp, focus: FocusMemory, first: FocusRequester, isFar: () -> Boolean) {
   val film = featured.current ?: return
   val movies = LocalMovies.current
   val info = movies[film.infoKey]
   val (name, year) = nameAndYear(film, info)
   val layout = LocalLayout.current
+  // Whoever is choosing a film must not lose it, and further down nobody sees them.
+  var isChoosing by remember { mutableStateOf(false) }
+  AutoAdvance(featured, isChoosing || isFar()) { featured.move(1) }
   Box(Modifier.fillMaxWidth().height(height).then(if (layout.isTv) Modifier else Modifier.swipes(featured::move)).keepsSideways().padding(start = EdgeH, end = EdgeH, bottom = 24.dp)) {
     Column(Modifier.align(Alignment.BottomStart).widthIn(max = 440.dp)) {
       Text(name, style = Type.fitting(name, Type.Hero), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -297,8 +304,11 @@ private fun Hero(home: HomeContent, featured: Featured, actions: HomeActions, he
     }
     if (featured.films.size > 1 && layout.width < 760.dp) Row(Modifier.align(Alignment.BottomEnd).padding(bottom = 18.dp).clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
       // No room for pictures, but at least a sign that there is more to swipe to.
-      repeat(featured.films.size) { Box(Modifier.size(7.dp).background(Color.White.copy(alpha = if (it == featured.index) 1f else 0.5f), CircleShape)) }
-    } else if (featured.films.size > 1) Row(Modifier.align(Alignment.BottomEnd), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      repeat(featured.films.size) { index ->
+        val isCurrent = index == featured.index
+        Box(Modifier.size(if (isCurrent) 26.dp else 7.dp, 7.dp).drawBehind { drawElapsed(featured, isCurrent, Offset.Zero, size) })
+      }
+    } else if (featured.films.size > 1) Row(Modifier.align(Alignment.BottomEnd).onFocusChanged { isChoosing = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
       featured.films.forEach { Thumb(it, featured, nameAndYear(it, movies[it.infoKey]).first, { actions.onFilm(it) }, focus) }
     }
   }
@@ -332,7 +342,14 @@ private fun Thumb(film: Video, featured: Featured, name: String, onOpen: () -> U
     val picture = featured.picture(film) ?: return@Pressable
     Image(
       remember(picture) { picture.asImageBitmap() }, null,
-      Modifier.fillMaxSize().graphicsLayer { this.shape = shape; clip = true; alpha = if (isCurrent) 1f else 0.62f }.then(if (isCurrent) Modifier.border(2.dp, Color.White, shape) else Modifier),
+      Modifier.fillMaxSize().graphicsLayer { this.shape = shape; clip = true; alpha = if (isCurrent) 1f else 0.62f }.then(if (isCurrent) Modifier.border(2.dp, Color.White, shape) else Modifier)
+        .drawWithContent {
+          drawContent()
+          if (!isCurrent) return@drawWithContent
+          val inset = 7.dp.toPx()
+          drawRect(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f)))
+          drawElapsed(featured, isCurrent = true, Offset(inset, size.height - inset - 3.dp.toPx()), Size(size.width - 2 * inset, 3.dp.toPx()))
+        },
       contentScale = ContentScale.Crop,
     )
   }

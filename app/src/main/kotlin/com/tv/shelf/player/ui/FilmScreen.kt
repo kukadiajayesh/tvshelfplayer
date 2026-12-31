@@ -100,6 +100,12 @@ private fun WideFilm(film: Video, info: MovieInfo?, copies: List<CopyText>, acti
   /** Which copy the menu is about. */
   var chosen by remember { mutableIntStateOf(0) }
   var button by remember { mutableStateOf(Rect.Zero) }
+  val delete = LocalDelete.current
+  val name = nameAndYear(film, info).first
+  val deletable = copies.filter { it.video.isDeletable }
+  val deleteButton = remember { FocusRequester() }
+  var isDeleteOpen by remember { mutableStateOf(false) }
+  var trash by remember { mutableStateOf(Rect.Zero) }
 
   Layered(behind = {
     Layered(behind = { picture() }, Modifier.fillMaxSize()) {
@@ -107,13 +113,19 @@ private fun WideFilm(film: Video, info: MovieInfo?, copies: List<CopyText>, acti
         // Scrolls where there is little room, such as on a phone on its side.
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState(), reverseScrolling = true).padding(horizontal = EdgeH), verticalArrangement = Arrangement.Bottom) {
           About(film, info, Modifier.widthIn(max = 480.dp), isWide = true)
-          Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+          // What scrolls is cut off at its edge, so the selected button needs room below to grow.
+          Row(Modifier.padding(top = 22.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             val best = copies.first()
             PillButton(if (best.left != null) "Resume, ${best.left}" else "Play", { actions.onPlay(best.video, false) }, Modifier.focusRequester(first), Icons.Play, isMain = true, height = 48.dp)
             if (best.left != null) PillButton("Start over", { actions.onPlay(best.video, true) }, height = 48.dp)
             if (actions.others.isNotEmpty()) PillButton(
               "Play with…", { isMenuOpen = !isMenuOpen }, height = 48.dp,
               modifier = Modifier.focusRequester(withButton).onGloballyPositioned { button = it.boundsInRoot() },
+            )
+            // With several copies it first has to be clear which one.
+            if (deletable.isNotEmpty()) RoundButton(
+              Icons.Trash, "Delete", { if (deletable.size == 1) delete(ToDelete(name, deletable.single().video)) else isDeleteOpen = !isDeleteOpen }, size = 48.dp,
+              modifier = Modifier.focusRequester(deleteButton).onGloballyPositioned { trash = it.boundsInRoot() },
             )
           }
         }
@@ -122,7 +134,7 @@ private fun WideFilm(film: Video, info: MovieInfo?, copies: List<CopyText>, acti
         val spec = remember(density, layout) { with(density) { RestAt((layout.edgeH + card + 16.dp).toPx()) } }
         CompositionLocalProvider(LocalBringIntoViewSpec provides spec) {
           LazyRow(
-            Modifier.keepsSideways().focusRestorer(), contentPadding = PaddingValues(start = EdgeH, end = EdgeH, top = 24.dp),
+            Modifier.keepsSideways().focusRestorer(), contentPadding = PaddingValues(start = EdgeH, end = EdgeH, top = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
           ) {
             items(copies, key = { it.video.id }) { CopyCard(it, Modifier.width(card)) { actions.onPlay(it.video, false) } }
@@ -144,6 +156,16 @@ private fun WideFilm(film: Video, info: MovieInfo?, copies: List<CopyText>, acti
         }
       },
       onClose = { isMenuOpen = false }, opener = withButton,
+    )
+    Menu(
+      isDeleteOpen, trash, title = "Delete which copy?",
+      choices = deletable.map { doomed ->
+        Choice("${doomed.source.removeSuffix(" + Drive")}, ${doomed.video.details}", doomed.video.path.substringAfterLast('\\')) {
+          isDeleteOpen = false
+          delete(ToDelete(name, doomed.video))
+        }
+      },
+      onClose = { isDeleteOpen = false }, opener = deleteButton, width = 360.dp,
     )
   }
 }

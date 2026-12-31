@@ -1,11 +1,18 @@
 package com.tv.shelf.player.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.BlurMaskFilter
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
+import android.graphics.Shader
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -24,14 +31,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -54,6 +65,8 @@ import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.movies.Films
 import com.tv.shelf.player.movies.infoKey
 import com.tv.shelf.player.movies.onlyFilm
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** How far somebody is, in words. Null when there is nothing to say. */
 fun Progress.status(): String? = when {
@@ -64,12 +77,12 @@ fun Progress.status(): String? = when {
 
 /** One video. [title] and [note] say something else than its name and size where that helps more. */
 @Composable
-fun VideoCard(video: Video, progress: Progress?, onClick: () -> Unit, modifier: Modifier = Modifier, title: String? = null, note: String? = null, corner: Dp = 12.dp) {
+fun VideoCard(video: Video, progress: Progress?, onClick: () -> Unit, modifier: Modifier = Modifier, title: String? = null, note: String? = null, corner: Dp = 12.dp, onHold: (() -> Unit)? = null) {
   val info = LocalMovies.current[video.infoKey]
   PictureCard(
     title ?: info?.displayTitle ?: video.title.name,
     note ?: progress?.status() ?: video.details,
-    video, info?.backdrop, onClick, modifier, progress, corner = corner,
+    video, info?.backdrop, onClick, modifier, progress, corner = corner, stars = info?.stars, onHold = onHold,
   )
 }
 
@@ -91,18 +104,18 @@ fun FilmCard(video: Video, all: AllInOne, films: Films, progress: Map<String, Pr
 }
 
 @Composable
-fun FolderCard(folder: Folder, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun FolderCard(folder: Folder, onClick: () -> Unit, modifier: Modifier = Modifier, onHold: (() -> Unit)? = null) {
   val movies = LocalMovies.current
   val cover = remember(folder) { folder.allVideos().first() }
   // A folder with one film in it, in several copies or with extras, looks like that film.
   val film = remember(folder, movies) { folder.onlyFilm(movies) }
-  PictureCard(film?.displayTitle ?: folder.name, videoCount(folder.videoCount), cover, if (film != null) film.backdrop else movies[cover.infoKey]?.backdrop, onClick, modifier, icon = Icons.Folder)
+  PictureCard(film?.displayTitle ?: folder.name, videoCount(folder.videoCount), cover, if (film != null) film.backdrop else movies[cover.infoKey]?.backdrop, onClick, modifier, icon = Icons.Folder, stars = film?.stars, onHold = onHold)
 }
 
 @Composable
 fun SeriesCard(series: Series, onClick: () -> Unit, modifier: Modifier = Modifier) {
   val info = LocalMovies.current[series.infoKey]
-  PictureCard(info?.title ?: series.name, series.summary, series.episodes.first().video, info?.backdrop, onClick, modifier)
+  PictureCard(info?.title ?: series.name, series.summary, series.episodes.first().video, info?.backdrop, onClick, modifier, stars = info?.stars)
 }
 
 /** A picture that rises when it is selected, with its name below. */
@@ -117,30 +130,36 @@ private fun PictureCard(
   progress: Progress? = null,
   icon: ImageVector? = null,
   corner: Dp = 12.dp,
+  stars: String? = null,
+  /** For OK or a finger held down. */
+  onHold: (() -> Unit)? = null,
 ) {
   val events = remember { MutableInteractionSource() }
   val isFocused by events.collectIsFocusedAsState()
   val isPressed by events.collectIsPressedAsState()
   // Only read while drawing. Composing anew for every frame is too much for a slow TV.
-  val scale = animateFloatAsState(if (isPressed) 0.97f else if (isFocused) 1.1f else 1f, if (isPressed) tween(90) else settling(), label = "scale")
+  val scale = animateFloatAsState(if (isPressed) 0.97f else if (isFocused) 1.12f else 1f, if (isPressed) tween(90) else settling(), label = "scale")
   val light = animateFloatAsState(if (isFocused) 1f else 0f, tween(200), label = "light")
   val shape = RoundedCornerShape(corner)
+  val picture = rememberPicture(video, backdrop)
+  // Only for the one that is selected.
+  val soft by produceState<Bitmap?>(null, picture, isFocused) {
+    if (isFocused && picture != null) value = withContext(Dispatchers.Default) { soften(picture) }
+  }
   Column(modifier.zIndex(if (isFocused) 1f else 0f)) {
     Box(
       Modifier.fillMaxWidth().aspectRatio(16f / 9)
         .graphicsLayer {
           scaleX = scale.value
           scaleY = scale.value
-          shadowElevation = 20.dp.toPx() * light.value
-          this.shape = shape
-          clip = true
         }
+        .glow(soft, corner) { light.value }
+        .clip(shape)
         .background(Panel.Button.solid)
-        .clickable(events, indication = null, role = Role.Button, onClick = onClick)
-        .semantics { contentDescription = "$title, $note" }
+        .combinedClickable(events, indication = null, role = Role.Button, onLongClickLabel = "Delete".takeIf { onHold != null }, onLongClick = onHold, onClick = onClick)
+        .semantics { contentDescription = listOfNotNull(title, note, stars?.let { "rated ${it.removePrefix("★ ")}" }).joinToString() }
     ) {
       Box(Modifier.fillMaxSize().clearAndSetSemantics {}) {
-        val picture = rememberPicture(video, backdrop)
         if (picture != null) {
           Image(
             remember(picture) { picture.asImageBitmap() }, null,
@@ -161,12 +180,47 @@ private fun PictureCard(
       // What does not fit passes by, but only where the viewer is.
       Text(title, if (isFocused) Modifier.basicMarquee() else Modifier, style = Type.Card, color = if (isFocused) Color.White else Color.White.copy(alpha = 0.84f), maxLines = 1, overflow = TextOverflow.Ellipsis)
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        // What TMDB's visitors think of it.
+        if (stars != null) {
+          Icon(Icons.Star, null, Modifier.size(13.dp), tint = Gold)
+          Text(stars.removePrefix("★ "), Modifier.padding(end = 4.dp), style = Type.Note, color = Color.White.copy(alpha = 0.84f), maxLines = 1)
+        }
         val mark = if (progress?.isWatched == true) Icons.Check else icon
         if (mark != null) Icon(mark, null, Modifier.size(14.dp), tint = Quiet)
         Text(note, style = Type.Note, color = Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
     }
   }
+}
+
+/** The colors of [soft], the picture out of focus, shine out from under it on all sides, as strong as [light]. */
+private fun Modifier.glow(soft: Bitmap?, corner: Dp, light: () -> Float) = if (soft == null) this else drawWithCache {
+  val paint = Paint().apply {
+    asFrameworkPaint().apply {
+      // Beyond its edges the picture goes on in the color it ends with.
+      shader = BitmapShader(soft, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+        setLocalMatrix(Matrix().apply { setScale(size.width / soft.width, size.height / soft.height) })
+      }
+      maskFilter = BlurMaskFilter(15.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
+      colorFilter = glowing
+    }
+  }
+  val round = corner.toPx()
+  // A little larger than the picture: at its edge the light has lost half its strength already.
+  val more = 4.dp.toPx()
+  onDrawBehind {
+    if (light() == 0f) return@onDrawBehind
+    paint.alpha = 0.7f * light()
+    drawIntoCanvas { it.drawRoundRect(-more, -more, size.width + more, size.height + more, round + more, round + more, paint) }
+  }
+}
+
+/** More color and brighter, so that a dark picture shines too. */
+private val glowing by lazy {
+  ColorMatrixColorFilter(ColorMatrix().apply {
+    setSaturation(1.5f)
+    postConcat(ColorMatrix(floatArrayOf(1.5f, 0f, 0f, 0f, 24f, 0f, 1.5f, 0f, 0f, 24f, 0f, 0f, 1.5f, 0f, 24f, 0f, 0f, 0f, 1f, 0f)))
+  })
 }
 
 @Composable

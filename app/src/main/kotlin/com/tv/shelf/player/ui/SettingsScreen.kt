@@ -31,11 +31,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
+import com.tv.shelf.player.app
 import com.tv.shelf.player.data.LibraryState
 import com.tv.shelf.player.data.PcConfig
 import com.tv.shelf.player.data.PcShare
@@ -47,7 +49,9 @@ import com.tv.shelf.player.gdrive.DriveStatus
 private class Setting(
   val key: String, val icon: ImageVector, val name: String,
   val short: String, val status: String, val about: String,
-  val isProblem: Boolean = false, val onClick: () -> Unit,
+  val isProblem: Boolean = false,
+  /** Changes right here instead of opening something. */
+  val isSwitch: Boolean = false, val onClick: () -> Unit,
 )
 
 /** Everything the videos come from: each PC, Google Drive, and the way to add another PC. Also what plays them. */
@@ -87,10 +91,19 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
       is DriveStatus.SignedOut -> "Not connected"
       is DriveStatus.Problem -> driveProblem.orEmpty()
     },
-    "Uses the Google account on this device. The app can read your files, never change them.", driveProblem != null, onDrive,
+    "Uses the Google account on this device. The app can read your files, never change them.", driveProblem != null, onClick = onDrive,
   )
   val playing = Setting("player", Icons.Film, "Video player", player, if (player == APP_NAME) "$player, built in" else player, "What opens when you play something. Other players on this device work too.", onClick = onPlayer)
-  val settings = pcs + google + add + playing
+  val glass = LocalContext.current.app.glass
+  val isForced = glass.isForced
+  val frost = Setting(
+    "glass", Icons.Glass, "Frosted glass", if (isForced) "Always on" else "Automatic",
+    if (isForced) "Always on" else if (LocalCanFrost.current) "Automatic, on for this device" else "Automatic, off for this device",
+    if (isForced) "Panels blur what is behind them. If moving around feels slow, switch back to automatic." else "Automatic follows what this device recommends. Switch it to always on to have frosted glass anyway. That can be slower.",
+    isSwitch = true,
+  ) { glass.isForced = !isForced }
+  val others = listOfNotNull(playing, frost.takeIf { GlassChoice.isPossible })
+  val settings = pcs + google + add + others
   var selected by remember { mutableStateOf(focus.initial) }
   val shown = settings.firstOrNull { it.key == selected } ?: settings.first()
 
@@ -100,7 +113,7 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
   @Composable
   fun Lists(modifier: Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(20.dp)) {
     PanelList { (pcs + google + add).forEach { Row(it) } }
-    PanelList { Row(playing) }
+    PanelList { others.forEach { Row(it) } }
   }
 
   AmbientBackground()
@@ -160,7 +173,7 @@ private fun SettingRow(setting: Setting, modifier: Modifier, isFull: Boolean) {
         Text(setting.name, Modifier.weight(1f), style = Type.Row, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(setting.short, style = Type.Button, color = alarm, maxLines = 1)
       }
-      Icon(Icons.Forward, null, Modifier.size(18.dp))
+      if (!setting.isSwitch) Icon(Icons.Forward, null, Modifier.size(18.dp))
     }
   }
 }

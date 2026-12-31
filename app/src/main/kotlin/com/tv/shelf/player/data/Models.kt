@@ -1,5 +1,7 @@
 package com.tv.shelf.player.data
 
+import com.tv.shelf.player.smb.Doomed
+
 /** One PC: where the videos live and how to sign in. */
 data class PcConfig(
   val host: String = "",
@@ -71,6 +73,15 @@ data class Folder(
 
   fun find(id: String): Folder? =
     if (this.id == id) this else folders.firstNotNullOfOrNull { it.find(id) }
+
+  /** What is left after deleting [doomed]. Folders without any video are not shown, as after a scan. */
+  fun without(doomed: Doomed): Folder {
+    val gone = (doomed.files.map { it.path } + doomed.folders).toSet()
+    return copy(
+      folders = folders.filter { it.path !in gone }.map { it.without(doomed) }.filter { it.videoCount > 0 },
+      videos = videos.filter { it.path !in gone },
+    )
+  }
 
   fun parentOf(video: Video): Folder? =
     if (videos.any { it.id == video.id }) this else folders.firstNotNullOfOrNull { it.parentOf(video) }
