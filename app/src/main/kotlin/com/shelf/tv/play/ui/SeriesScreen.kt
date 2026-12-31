@@ -42,11 +42,12 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
   val first = remember { series.next { all.progress(it, progress) } }
   val focus = rememberFocusMemory(first.id)
   // The grid only makes what is on screen, so the episode has to be there before it can take the focus.
+  val columns = LocalLayout.current.columns
   val position = remember {
     var index = 1
     for (section in sections) {
       val at = section.videos.indexOfFirst { it.id == first.id }
-      if (at >= 0) return@remember if (section === sections.first() && at < COLUMNS) 0 else index + 1 + at
+      if (at >= 0) return@remember if (section === sections.first() && at < columns) 0 else index + 1 + at
       index += 1 + section.videos.size
     }
     0
@@ -54,11 +55,11 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
   val density = LocalDensity.current
   val scrolling = remember(density) { with(density) { KeepInLowerHalf(below = 64.dp.toPx()) } }
   CompositionLocalProvider(LocalBringIntoViewSpec provides scrolling) { LazyVerticalGrid(
-    GridCells.Fixed(COLUMNS),
+    GridCells.Fixed(LocalLayout.current.columns),
     Modifier.fillMaxSize(),
     state = rememberLazyGridState(position),
     contentPadding = PaddingValues(horizontal = EdgeH, vertical = EdgeV),
-    horizontalArrangement = Arrangement.spacedBy(20.dp),
+    horizontalArrangement = Arrangement.spacedBy(LocalLayout.current.gap),
     verticalArrangement = Arrangement.spacedBy(24.dp),
   ) {
     item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
@@ -70,7 +71,7 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
           Text(series.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
           if (info != null) {
             InfoLine(listOfNotNull(info.year?.toString(), info.stars), Modifier.padding(top = 4.dp))
-            Text(info.description, Modifier.padding(top = 8.dp, end = 80.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Text(info.description, Modifier.padding(top = 8.dp, end = if (LocalLayout.current.isNarrow) 0.dp else 80.dp), style = MaterialTheme.typography.bodyMedium, maxLines = if (LocalLayout.current.isNarrow) 8 else 4, overflow = TextOverflow.Ellipsis)
           }
         }
       }

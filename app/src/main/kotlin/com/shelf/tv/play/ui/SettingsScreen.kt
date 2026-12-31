@@ -17,7 +17,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
-import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -28,9 +27,9 @@ import com.shelf.tv.play.data.isOnGoogleDrive
 import com.shelf.tv.play.gdrive.DriveState
 import com.shelf.tv.play.gdrive.DriveStatus
 
-/** Everything the videos come from: each PC, Google Drive, and the way to add another PC. */
+/** Everything the videos come from: each PC, Google Drive, and the way to add another PC. Also what plays them. */
 @Composable
-fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> Unit, onAdd: () -> Unit, onDrive: () -> Unit) {
+fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> Unit, onAdd: () -> Unit, onDrive: () -> Unit, player: String, onPlayer: () -> Unit) {
   val focus = rememberFocusMemory(
     state.pcs.firstOrNull()?.let { "pc|${it.id}" } ?: "add",
     // The one that was open may have been removed.
@@ -63,13 +62,14 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
         is DriveStatus.SignedOut -> "Not connected"
         is DriveStatus.Problem -> problem
       }
-      Entry("Google Drive", "Videos from the Google account on this TV", status, problem != null, onDrive, Modifier.remembered(focus, "drive"))
+      Entry("Google Drive", "Videos from the Google account on this device", status, problem != null, onDrive, Modifier.remembered(focus, "drive"))
     }
+    item(key = "player") { Entry("Video player", "What opens when you play something", player, false, onPlayer, Modifier.remembered(focus, "player")) }
   }
 }
 
 @Composable
-private fun Entry(title: String, details: String, status: String?, isProblem: Boolean, onClick: () -> Unit, modifier: Modifier) {
+internal fun Entry(title: String, details: String, status: String?, isProblem: Boolean, onClick: () -> Unit, modifier: Modifier) {
   val shape = RoundedCornerShape(10.dp)
   Card(
     onClick = onClick,

@@ -27,7 +27,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import com.shelf.tv.play.data.AllInOne
 import com.shelf.tv.play.data.Folder
@@ -68,7 +67,7 @@ fun SearchScreen(
 
   Column(Modifier.fillMaxSize().padding(top = EdgeV)) {
     Row(Modifier.padding(horizontal = EdgeH), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-      Field("Search movies and shows", query, { query = it }, Modifier.weight(1f).remembered(focus, FIELD), imeAction = ImeAction.Done)
+      Field("Search movies and shows", query, { query = it }, Modifier.weight(1f).remembered(focus, FIELD, always = query.isEmpty()), imeAction = ImeAction.Done)
       if (voice != null) OutlinedButton(onClick = { listen.launch(voice) }) { Text("Speak") }
     }
     if (query.isNotBlank() && results.isEmpty) {
@@ -76,10 +75,10 @@ fun SearchScreen(
       return@Column
     }
     LazyVerticalGrid(
-      GridCells.Fixed(COLUMNS),
+      GridCells.Fixed(LocalLayout.current.columns),
       Modifier.fillMaxSize(),
       contentPadding = PaddingValues(start = EdgeH, end = EdgeH, top = 20.dp, bottom = EdgeV),
-      horizontalArrangement = Arrangement.spacedBy(20.dp),
+      horizontalArrangement = Arrangement.spacedBy(LocalLayout.current.gap),
       verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
       fun title(text: String) = item(key = "title|$text", span = { GridItemSpan(maxLineSpan) }) { Text(text, style = MaterialTheme.typography.titleLarge) }

@@ -28,10 +28,10 @@ fun FolderScreen(folder: Folder, all: AllInOne, progress: Map<String, Progress>,
   val next = folder.videos.firstOrNull { all.progress(it, progress)?.isWatched != true }
   val focus = rememberFocusMemory(folder.folders.firstOrNull()?.id ?: (next ?: folder.videos.firstOrNull())?.id)
   LazyVerticalGrid(
-    GridCells.Fixed(4),
+    GridCells.Fixed(LocalLayout.current.columns),
     Modifier.fillMaxSize(),
     contentPadding = PaddingValues(horizontal = EdgeH, vertical = EdgeV),
-    horizontalArrangement = Arrangement.spacedBy(20.dp),
+    horizontalArrangement = Arrangement.spacedBy(LocalLayout.current.gap),
     verticalArrangement = Arrangement.spacedBy(24.dp),
   ) {
     item(key = "title", span = { GridItemSpan(maxLineSpan) }) {

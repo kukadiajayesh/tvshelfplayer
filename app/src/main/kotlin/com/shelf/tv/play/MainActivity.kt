@@ -1,11 +1,19 @@
 package com.shelf.tv.play
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -20,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
@@ -30,25 +39,37 @@ import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.gdrive.DriveTree
 import com.shelf.tv.play.movies.Films
 import com.shelf.tv.play.movies.infoKey
+import com.shelf.tv.play.player.OtherPlayer
 import com.shelf.tv.play.player.PlayerActivity
 import com.shelf.tv.play.ui.ConnectionScreen
 import com.shelf.tv.play.ui.DriveScreen
 import com.shelf.tv.play.ui.FolderScreen
 import com.shelf.tv.play.ui.FilmScreen
 import com.shelf.tv.play.ui.HomeScreen
+import com.shelf.tv.play.ui.LocalLayout
 import com.shelf.tv.play.ui.LocalMovies
+import com.shelf.tv.play.ui.PlayersScreen
 import com.shelf.tv.play.ui.SearchScreen
 import com.shelf.tv.play.ui.SeriesScreen
 import com.shelf.tv.play.ui.SettingsScreen
 import com.shelf.tv.play.ui.ShelfTvPlayTheme
+import com.shelf.tv.play.ui.currentLayout
+import com.shelf.tv.play.ui.isTv
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    // Opened from another place than the last time, Android puts a second one on top of the player that is still open.
+    if (!isTaskRoot && intent.action == Intent.ACTION_MAIN) return finish()
+    val isTv = isTv
+    if (!isTv) enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
     setContent {
       ShelfTvPlayTheme {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-          Box(Modifier.fillMaxSize()) { Screens() }
+          CompositionLocalProvider(LocalLayout provides currentLayout(isTv)) {
+            // A TV has no bars or cutouts, and its own margins.
+            Box(if (isTv) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) { Screens() }
+          }
         }
       }
     }
@@ -56,8 +77,14 @@ class MainActivity : ComponentActivity() {
 
   override fun onStart() {
     super.onStart()
+    app.isInFront = true
     app.library.refreshIfStale()
     app.drive.refreshIfStale()
+  }
+
+  override fun onStop() {
+    super.onStop()
+    app.isInFront = false
   }
 }
 
@@ -68,6 +95,9 @@ private const val NEW_PC = "new-pc"
 /** Followed by the id of a PC. */
 private const val PC = "pc-settings:"
 private const val DRIVE = "drive"
+private const val PLAYER = "player"
+/** Followed by the id of the video to play. */
+private const val PLAY_WITH = "play-with:"
 /** Followed by a video id. No folder id starts like this: a share name cannot contain a colon. */
 private const val FILM = "film:"
 
@@ -87,13 +117,33 @@ private fun Screens() {
     stack.lastOrNull()?.let(saved::removeState)
     stack = stack.dropLast(1)
   }
-  fun play(video: Video) {
+  val otherPlayers = context.app.otherPlayers
+  var players by remember { mutableStateOf(emptyList<OtherPlayer>()) }
+  var usualPlayer by remember { mutableStateOf<OtherPlayer?>(null) }
+  // Some may have been installed or removed in the meantime.
+  LifecycleResumeEffect(Unit) {
+    players = otherPlayers.installed()
+    usualPlayer = players.firstOrNull { it.packageName == otherPlayers.preferred }
+    onPauseOrDispose {}
+  }
+  val movies by context.app.movies.all.collectAsStateWithLifecycle()
+  val launcher = rememberLauncherForActivityResult(StartActivityForResult()) { otherPlayers.closed(it, context.app.progress) }
+  fun playWith(player: OtherPlayer?, video: Video) {
     val copy = all.playable(video)
     val other = if (copy.id == video.id) all.copyOf(video) else video
     other?.let { context.app.progress.carryOver(it.id, copy.id) }
+    if (player != null) try {
+      val title = movies[copy.infoKey]?.displayTitle ?: copy.title.name
+      val resumeAt = context.app.progress[copy.id]?.takeIf { it.isResumable }?.positionMs
+      return launcher.launch(otherPlayers.open(player, copy, title, resumeAt))
+    } catch (_: ActivityNotFoundException) {
+      // Removed just now, or not as open to others as it says.
+    } catch (_: SecurityException) {
+    }
+    otherPlayers.stop()
     context.startActivity(PlayerActivity.intent(context, copy))
   }
-  val movies by context.app.movies.all.collectAsStateWithLifecycle()
+  fun play(video: Video) = playWith(usualPlayer, video)
   val films = remember(all, movies) { Films(all, movies) }
   fun openFilm(video: Video) = if (all.isFilm(video)) open(FILM + video.id) else play(video)
   BackHandler(enabled = stack.isNotEmpty()) { back() }
@@ -130,10 +180,15 @@ private fun Screens() {
       SEARCH -> SearchScreen(state, all, films, progress, onSeries = { open(it.id) }, onFolder = { open(it.id) }, onVideo = ::openFilm)
       SETTINGS -> {
         val drive by context.app.drive.state.collectAsStateWithLifecycle()
-        SettingsScreen(state, drive, onPc = { open(PC + it.id) }, onAdd = { open(NEW_PC) }, onDrive = { open(DRIVE) })
+        SettingsScreen(state, drive, onPc = { open(PC + it.id) }, onAdd = { open(NEW_PC) }, onDrive = { open(DRIVE) }, player = usualPlayer?.label ?: "ShelfTvPlay", onPlayer = { open(PLAYER) })
       }
       NEW_PC -> ConnectionScreen(PcConfig(), { library.connect(it, isNew = true) }, onRemove = null, onDone = ::back)
       DRIVE -> DriveScreen(context.app.drive, onDone = ::back)
+      PLAYER -> PlayersScreen("Video player", "Movies, episodes and clips open in the one you choose.", players, usualPlayer) {
+        otherPlayers.preferred = it?.packageName
+        usualPlayer = it
+        back()
+      }
       else -> if (screen.startsWith(Series.ID_PREFIX)) {
         val series = remember(all, screen) { all.series.firstOrNull { it.id == screen } }
         if (series != null) SeriesScreen(series, all, progress, onVideo = ::play)
@@ -147,7 +202,14 @@ private fun Screens() {
       } else if (screen.startsWith(FILM)) {
         val film = remember(all, screen) { (all.videos + state.videos).firstOrNull { FILM + it.id == screen } }
         val info = film?.let { movies[it.infoKey] }
-        if (film != null) FilmScreen(film, info, all, films, progress, onVideo = ::play)
+        if (film != null) FilmScreen(film, info, all, films, progress, onVideo = ::play, onPlayWith = { copy: Video -> open(PLAY_WITH + copy.id) }.takeIf { players.isNotEmpty() })
+        else if (!state.isScanning && !state.isDriveLoading) LaunchedEffect(Unit) { back() }
+      } else if (screen.startsWith(PLAY_WITH)) {
+        val video = remember(all, screen) { (all.videos + state.videos).firstOrNull { PLAY_WITH + it.id == screen } }
+        if (video != null) PlayersScreen("Play with", movies[video.infoKey]?.displayTitle ?: video.title.name, players, usualPlayer) {
+          back()
+          playWith(it, video)
+        }
         else if (!state.isScanning && !state.isDriveLoading) LaunchedEffect(Unit) { back() }
       } else {
         val folder = remember(state.drives, screen) { state.folder(screen) }

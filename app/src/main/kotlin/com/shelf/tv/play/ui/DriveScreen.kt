@@ -20,7 +20,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.shelf.tv.play.gdrive.DriveStatus
@@ -44,7 +43,7 @@ fun DriveScreen(drive: GoogleDrive, onDone: () -> Unit) {
     }
     is DriveStatus.Problem -> Message(status.message, "Try again", drive::refresh)
     is DriveStatus.SignedOut -> Message(
-      signInProblem ?: "Use the Google account on this TV to add the videos from its Drive. The app can only read files, never change them.",
+      signInProblem ?: "Use the Google account on this device to add the videos from its Drive. The app can only read files, never change them.",
       "Sign in with Google",
     ) { signIn.launch(IntentSenderRequest.Builder(status.prompt.intentSender).build()) }
   }
@@ -64,7 +63,7 @@ private fun Message(text: String, action: String? = null, onAction: () -> Unit =
     }
     if (action != null && isReady) {
       val button = remember { FocusRequester() }
-      LaunchedEffect(Unit) { button.requestFocus() }
+      FocusFirst(button)
       Button(onClick = onAction, Modifier.focusRequester(button)) { Text(action) }
     }
   }

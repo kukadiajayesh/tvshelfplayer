@@ -2,15 +2,20 @@ package com.shelf.tv.play.player
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.GestureDetector
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -46,6 +51,7 @@ import com.shelf.tv.play.gdrive.GoogleDrive
 import com.shelf.tv.play.movies.Films
 import com.shelf.tv.play.movies.infoKey
 import com.shelf.tv.play.ui.formatTime
+import com.shelf.tv.play.ui.isTv
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -80,6 +86,9 @@ class PlayerActivity : ComponentActivity() {
     // In a folder with several copies of a film, the next one is no news to somebody who has just seen it.
     queue = films.oneEach(all.queueFor(video).filter { it.id == video.id || films.key(it) != films.key(video) })
 
+    // Films are wide. Tablets are big enough to leave it to the viewer.
+    if (!isTv && resources.configuration.smallestScreenWidthDp < 600) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
     buildViews()
     WindowCompat.setDecorFitsSystemWindows(window, false)
     WindowInsetsControllerCompat(window, playerView).run {
@@ -87,7 +96,8 @@ class PlayerActivity : ComponentActivity() {
       hide(WindowInsetsCompat.Type.systemBars())
     }
     onBackPressedDispatcher.addCallback(this) {
-      if (playerView.isControllerFullyVisible && !hasError) playerView.hideController() else finish()
+      // With a finger the controls go away by a tap, and going back means just that.
+      if (isTv && playerView.isControllerFullyVisible && !hasError) playerView.hideController() else finish()
     }
   }
 
@@ -230,7 +240,7 @@ class PlayerActivity : ComponentActivity() {
       val unsupported = listOf(C.TRACK_TYPE_VIDEO to "picture", C.TRACK_TYPE_AUDIO to "sound")
         .filter { (type, _) -> tracks.containsType(type) && !tracks.isTypeSupported(type, true) }
         .map { it.second }
-      if (unsupported.isNotEmpty()) showMessage("This TV can't play this video's ${unsupported.joinToString(" or ")} format.", 8_000)
+      if (unsupported.isNotEmpty()) showMessage("This device can't play this video's ${unsupported.joinToString(" or ")} format.", 8_000)
     }
 
     override fun onPlayerError(error: PlaybackException) {
@@ -244,8 +254,8 @@ class PlayerActivity : ComponentActivity() {
       showMessage(
         if (hasDriveCopy) "The PC is not answering. Press Back and choose this video again to play it from Google Drive."
         else if (needsSignIn) "Google Drive needs you to sign in again. Press Back to do that."
-        else if (isConnection) "Lost the connection to ${if (currentId.startsWith(DriveTree.SHARE)) "Google Drive" else "the PC"}. Press OK to try again."
-        else "This TV can't play this file. It may be damaged, still downloading, or in an unsupported format.",
+        else if (isConnection) "Lost the connection to ${if (currentId.startsWith(DriveTree.SHARE)) "Google Drive" else "the PC"}. ${if (isTv) "Press OK" else "Tap"} to try again."
+        else "This device can't play this file. It may be damaged, still downloading, or in an unsupported format.",
         durationMs = null,
       )
     }
@@ -268,11 +278,7 @@ class PlayerActivity : ComponentActivity() {
     }
     if (hasError) {
       if (event.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
-      if (isOk && isDown && event.repeatCount == 0) {
-        showMessage("Trying again…", durationMs = null)
-        player.prepare()
-        player.play()
-      }
+      if (isOk && isDown && event.repeatCount == 0) tryAgain(player)
       return true
     }
     if (!playerView.isControllerFullyVisible) {
@@ -294,6 +300,52 @@ class PlayerActivity : ComponentActivity() {
       }
     }
     return super.dispatchKeyEvent(event)
+  }
+
+  private fun tryAgain(player: ExoPlayer) {
+    showMessage("Trying again…", durationMs = null)
+    player.prepare()
+    player.play()
+  }
+
+  private var isSkipTap = false
+
+  /** Two taps on the left or right third skip, as in other players. One tap shows the controls. */
+  private val taps by lazy {
+    GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+      private var hadControls = false
+
+      override fun onDown(e: MotionEvent): Boolean {
+        hadControls = playerView.isControllerFullyVisible
+        return true
+      }
+
+      override fun onDoubleTap(e: MotionEvent): Boolean {
+        val player = player ?: return false
+        val direction = if (e.x < playerView.width / 3f) -1 else if (e.x > playerView.width * 2 / 3f) 1 else return false
+        // With the controls in view the taps may be meant for one of them.
+        if (hadControls || hasError || countdown != null) return false
+        isSkipTap = true
+        playerView.hideController()
+        skip(player, direction, repeatCount = 0)
+        return true
+      }
+    })
+  }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    val player = player ?: return super.dispatchTouchEvent(event)
+    if (hasError) {
+      if (event.actionMasked == MotionEvent.ACTION_UP) tryAgain(player)
+      return true
+    }
+    taps.onTouchEvent(event)
+    if (isSkipTap) {
+      // The player must not see any of the second tap: under the finger may be one of its buttons or its time bar.
+      if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) isSkipTap = false
+      return true
+    }
+    return super.dispatchTouchEvent(event)
   }
 
   private fun countDownToNext(player: ExoPlayer) {
@@ -401,6 +453,7 @@ class PlayerActivity : ComponentActivity() {
     private const val NEXT_SECONDS = 10
 
     fun intent(context: Context, video: Video): Intent =
-      Intent(context, PlayerActivity::class.java).putExtra(EXTRA_VIDEO, video.id)
+      // Two quick taps on "Play" must not open two players on top of each other.
+      Intent(context, PlayerActivity::class.java).putExtra(EXTRA_VIDEO, video.id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
   }
 }

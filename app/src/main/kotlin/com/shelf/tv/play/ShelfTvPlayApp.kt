@@ -19,6 +19,7 @@ import com.shelf.tv.play.movies.MovieInfoRepository
 import com.shelf.tv.play.movies.Subjects
 import com.shelf.tv.play.movies.TitleStore
 import com.shelf.tv.play.movies.Tmdb
+import com.shelf.tv.play.player.OtherPlayers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -50,6 +51,10 @@ class ShelfTvPlayApp : Application() {
       .stateIn(scope, SharingStarted.Eagerly, merge(library.state.value, drive.state.value))
   }
   val thumbnails by lazy { ThumbnailLoader(cacheDir.resolve("stills"), drive) { share, path -> library.open(share, path) } }
+
+  val otherPlayers by lazy { OtherPlayers(this, { share, path -> library.open(share, path) }, drive) }
+  /** Whether the viewer sees the collection now, and not a player or another app. */
+  @Volatile var isInFront = false
 
   val art by lazy { ArtLoader(cacheDir.resolve("art")) }
   val movies by lazy {

@@ -200,9 +200,9 @@ class GoogleDrive(context: Context, private val saved: SavedLibrary, private val
       e is HttpError -> "Google Drive answered with an error (${e.status})."
       api?.statusCode == CommonStatusCodes.DEVELOPER_ERROR ->
         "Google does not recognise this app yet. Register its package name and signing key in Google Cloud."
-      api?.statusCode == CommonStatusCodes.NETWORK_ERROR -> "Can't reach Google. Check the TV's internet connection."
-      api != null -> "Google sign-in failed on this TV (code ${api.statusCode})."
-      else -> "Can't reach Google Drive. Check the TV's internet connection."
+      api?.statusCode == CommonStatusCodes.NETWORK_ERROR -> "Can't reach Google. Check the internet connection."
+      api != null -> "Google sign-in failed on this device (code ${api.statusCode})."
+      else -> "Can't reach Google Drive. Check the internet connection."
     }
   }
 

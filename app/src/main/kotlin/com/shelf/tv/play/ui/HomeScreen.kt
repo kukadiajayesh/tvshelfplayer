@@ -2,6 +2,7 @@ package com.shelf.tv.play.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,10 +15,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,9 +34,7 @@ import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Text
 import com.shelf.tv.play.data.AllInOne
 import com.shelf.tv.play.data.Folder
@@ -43,8 +45,6 @@ import com.shelf.tv.play.data.Series
 import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.data.isOnGoogleDrive
 import com.shelf.tv.play.movies.Films
-
-internal const val COLUMNS = 4
 
 @Composable
 fun HomeScreen(
@@ -71,10 +71,11 @@ fun HomeScreen(
     all.videos.mapNotNull { v -> all.progress(v, progress)?.takeIf { it.isResumable }?.let { v to it } }
       .sortedByDescending { it.second.updatedAt }.map { it.first }.let(films::oneEach).take(15)
   }
+  val layout = LocalLayout.current
   // On a small collection this would only repeat the list below it.
   val recent = remember(films) { if (all.videos.size > 10) films.oneEach(all.videos.sortedByDescending { it.modifiedMillis }).take(15) else emptyList() }
   // Folders first, then the films that are not in one.
-  val rows = remember(films) { (all.folders + films.oneEach(all.looseVideos)).chunked(COLUMNS) }
+  val rows = remember(films, layout.columns) { (all.folders + films.oneEach(all.looseVideos)).chunked(layout.columns) }
   val hasMovieInfo = LocalMovies.current.isNotEmpty()
   val featured = remember(films) { films.oneEach(all.featured) }
   val slider = remember(featured) { SliderState(featured) }
@@ -87,7 +88,17 @@ fun HomeScreen(
   fun Card(video: Video, key: String, modifier: Modifier) =
     FilmCard(video, all, films, progress, { onFilm(video) }, modifier.remembered(focus, key))
 
-  LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = EdgeV), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+  val list = rememberLazyListState()
+  // Turning a phone changes how many films fit in a row. The same films stay in view, not the same row number.
+  val above = 2 + listOf(featured, started, recent, all.series).count { it.isNotEmpty() }
+  var columns by rememberSaveable { mutableIntStateOf(layout.columns) }
+  LaunchedEffect(layout.columns) {
+    val row = list.firstVisibleItemIndex - above
+    if (row > 0 && columns != layout.columns) list.scrollToItem(above + row * columns / layout.columns)
+    columns = layout.columns
+  }
+
+  LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(vertical = EdgeV), verticalArrangement = Arrangement.spacedBy(20.dp)) {
     item(key = "header") { Header(state, onSearch, onRefresh, onSettings) }
     if (all.featured.isNotEmpty()) item(key = "slider") {
       MovieSlider(slider, { films.progress(it, progress) }, all::source, onFilm, Modifier.padding(horizontal = EdgeH).remembered(focus, "slider"))
@@ -99,13 +110,13 @@ fun HomeScreen(
           LazyRow(
             Modifier.focusRestorer(),
             contentPadding = PaddingValues(horizontal = EdgeH, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(layout.gap),
           ) {
             items(videos, key = { it.id }) {
               val id = "$key|${it.id}"
               // Goes on with exactly the copy that was started.
-              if (key == "continue") VideoCard(it, all.progress(it, progress), { onVideo(it) }, Modifier.width(196.dp).remembered(focus, id), all.source(it))
-              else Card(it, id, Modifier.width(196.dp))
+              if (key == "continue") VideoCard(it, all.progress(it, progress), { onVideo(it) }, Modifier.width(layout.cardWidth).remembered(focus, id), all.source(it))
+              else Card(it, id, Modifier.width(layout.cardWidth))
             }
           }
         }
@@ -117,9 +128,9 @@ fun HomeScreen(
         LazyRow(
           Modifier.focusRestorer(),
           contentPadding = PaddingValues(horizontal = EdgeH, vertical = 12.dp),
-          horizontalArrangement = Arrangement.spacedBy(20.dp),
+          horizontalArrangement = Arrangement.spacedBy(layout.gap),
         ) {
-          items(all.series, key = { it.id }) { SeriesCard(it, { onSeries(it) }, Modifier.width(196.dp).remembered(focus, it.id)) }
+          items(all.series, key = { it.id }) { SeriesCard(it, { onSeries(it) }, Modifier.width(layout.cardWidth).remembered(focus, it.id)) }
         }
       }
     }
@@ -127,8 +138,9 @@ fun HomeScreen(
       val count = all.folders.sumOf { it.videoCount } + all.looseVideos.size
       ShelfTitle("All movies", if (count == 0) "No videos here" else videoCount(count))
     }
-    items(rows, key = { row -> row.first().let { if (it is Folder) it.id else (it as Video).id } }) { row ->
-      Row(Modifier.padding(horizontal = EdgeH), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+    // On a TV the row number never changes for another reason than new films, and then the selected one should stay.
+    itemsIndexed(rows, key = { index, row -> if (!layout.isTv) "row|$index" else row.first().let { if (it is Folder) it.id else (it as Video).id } }) { _, row ->
+      Row(Modifier.padding(horizontal = EdgeH), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
         row.forEach {
           if (it is Folder) {
             FolderCard(it, { onFolder(it) }, Modifier.weight(1f).remembered(focus, "all|${it.id}"), all.source(it))
@@ -136,7 +148,7 @@ fun HomeScreen(
             Card(it, "all|${it.id}", Modifier.weight(1f))
           }
         }
-        repeat(COLUMNS - row.size) { Spacer(Modifier.weight(1f)) }
+        repeat(layout.columns - row.size) { Spacer(Modifier.weight(1f)) }
       }
     }
     // TMDB asks for this wherever its data is used.
@@ -161,8 +173,9 @@ private fun ShelfTitle(title: String, note: String? = null) {
 
 @Composable
 private fun Header(state: LibraryState, onSearch: () -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit) {
-  Row(Modifier.fillMaxWidth().padding(horizontal = EdgeH), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-    Column(Modifier.weight(1f)) {
+  @Composable
+  fun Title(modifier: Modifier) =
+    Column(modifier) {
       Text("ShelfTvPlay", style = MaterialTheme.typography.headlineMedium)
       val (drive, onPcs) = state.drives.partition { it.downloads.isOnGoogleDrive }
       val pcs = onPcs.map { PcShare.pcId(it.share) }.toSet()
@@ -181,9 +194,24 @@ private fun Header(state: LibraryState, onSearch: () -> Unit, onRefresh: () -> U
         )
       }
     }
+
+  @Composable
+  fun Buttons() {
     OutlinedButton(onClick = onSearch) { Text("Search") }
     OutlinedButton(onClick = onRefresh) { Text("Refresh") }
     OutlinedButton(onClick = onSettings) { Text("Settings") }
+  }
+
+  if (LocalLayout.current.isNarrow) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = EdgeH), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Title(Modifier)
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Buttons() }
+    }
+  } else {
+    Row(Modifier.fillMaxWidth().padding(horizontal = EdgeH), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+      Title(Modifier.weight(1f))
+      Buttons()
+    }
   }
 }
 
@@ -204,8 +232,8 @@ private fun HomeMessage(state: LibraryState, onRefresh: () -> Unit, onSettings: 
       Text("Where are your videos?", style = MaterialTheme.typography.headlineMedium)
       Text("Add a PC on this network, or Google Drive. You can add more later in Settings.", Modifier.padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
       val add = remember { FocusRequester() }
-      LaunchedEffect(Unit) { add.requestFocus() }
-      Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+      FocusFirst(add)
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = onAddPc, Modifier.focusRequester(add)) { Text("Add a PC") }
         OutlinedButton(onClick = onDrive) { Text("Google Drive") }
       }
@@ -217,15 +245,15 @@ private fun HomeMessage(state: LibraryState, onRefresh: () -> Unit, onSettings: 
       Scanning("Scanning ${state.pcs.joinToString { it.label }}. The first time can take a moment.", Modifier.padding(top = 10.dp, bottom = 24.dp))
       // Google Drive works without the PC, so do not make the viewer wait for it.
       val driveButton = remember { FocusRequester() }
-      LaunchedEffect(Unit) { driveButton.requestFocus() }
+      FocusFirst(driveButton)
       OutlinedButton(onClick = onDrive, Modifier.focusRequester(driveButton)) { Text("Google Drive") }
       return@Column
     }
     val retry = remember { FocusRequester() }
-    LaunchedEffect(Unit) { retry.requestFocus() }
+    FocusFirst(retry)
     Text("No videos to show", style = MaterialTheme.typography.headlineMedium)
     Text(error, Modifier.widthIn(max = 620.dp).padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Button(onClick = onRefresh, Modifier.focusRequester(retry)) { Text("Try again") }
       OutlinedButton(onClick = onSettings) { Text("Settings") }
       OutlinedButton(onClick = onDrive) { Text("Google Drive") }
@@ -246,12 +274,13 @@ fun rememberFocusMemory(first: String?, exists: (String) -> Boolean = { true }):
 }
 
 @Composable
-fun Modifier.remembered(memory: FocusMemory, key: String): Modifier {
+fun Modifier.remembered(memory: FocusMemory, key: String, always: Boolean = false): Modifier {
   val requester = remember { FocusRequester() }
+  val needsFocus = rememberNeedsFocus()
   if (key == memory.initial && !memory.isPlaced) {
     LaunchedEffect(Unit) {
       memory.isPlaced = true
-      requester.requestFocus()
+      if (always || needsFocus()) requester.requestFocus()
     }
   }
   return focusRequester(requester).onFocusChanged { if (it.hasFocus) memory.focused(key) }

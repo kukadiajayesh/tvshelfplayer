@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +35,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.Border
-import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -144,7 +144,7 @@ private fun MediaCard(
   Column(modifier) {
     Card(
       onClick = onClick,
-      modifier = Modifier.fillMaxWidth().height(110.dp).semantics { contentDescription = "$title, $details" },
+      modifier = Modifier.fillMaxWidth().then(if (LocalLayout.current.isTv) Modifier.height(110.dp) else Modifier.aspectRatio(16f / 9)).semantics { contentDescription = "$title, $details" },
       shape = CardDefaults.shape(shape),
       colors = CardDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
       scale = CardDefaults.scale(focusedScale = 1.06f),

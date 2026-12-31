@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +37,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -46,7 +49,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.Border
-import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -56,6 +58,7 @@ import com.shelf.tv.play.data.Video
 import com.shelf.tv.play.movies.ArtSize
 import com.shelf.tv.play.movies.MovieInfo
 import com.shelf.tv.play.movies.infoKey
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 
 private const val MAX_SLIDES = 5
@@ -99,7 +102,23 @@ class SliderState(private val films: List<Video>) {
   }
 }
 
-/** The newest films, one at a time. Left and right change the film, OK opens it. */
+/** Calls [onSwipe] with 1 for a swipe to the next one and -1 for one back. */
+@Composable
+private fun Modifier.swipeable(onSwipe: (Int) -> Unit): Modifier {
+  val action by rememberUpdatedState(onSwipe)
+  return pointerInput(Unit) {
+    var distance = 0f
+    detectHorizontalDragGestures(
+      onDragStart = { distance = 0f },
+      onDragEnd = { if (abs(distance) > 48.dp.toPx()) action(if (distance < 0) 1 else -1) },
+    ) { change, amount ->
+      change.consume()
+      distance += amount
+    }
+  }
+}
+
+/** The newest films, one at a time. Left and right or a swipe change the film, OK or a tap opens it. */
 @Composable
 fun MovieSlider(
   state: SliderState,
@@ -130,6 +149,7 @@ fun MovieSlider(
     }
   }
 
+  val isNarrow = LocalLayout.current.isNarrow
   val shape = RoundedCornerShape(14.dp)
   val panel = MaterialTheme.colorScheme.surfaceVariant
   val left = progress(film)?.takeIf { it.isResumable }?.let { formatTime(it.durationMs - it.positionMs) }
@@ -139,7 +159,8 @@ fun MovieSlider(
   val description = movies[film.infoKey]?.description.orEmpty()
   Card(
     onClick = { onVideo(film) },
-    modifier = modifier.fillMaxWidth().height(250.dp)
+    modifier = modifier.fillMaxWidth().height(if (isNarrow) 340.dp else 250.dp)
+      .swipeable { state.move(it) }
       .onPreviewKeyEvent { event ->
         val step = when (event.key) {
           Key.DirectionLeft -> -1
@@ -158,23 +179,31 @@ fun MovieSlider(
     Box(Modifier.fillMaxSize().clearAndSetSemantics {}) {
       Crossfade(film, animationSpec = tween(600), label = "film") { shown ->
         Box(Modifier.fillMaxSize()) {
-          Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.66f)) {
+          // The picture beside the text, or above it where there is no room beside.
+          Box(if (isNarrow) Modifier.align(Alignment.TopCenter).fillMaxWidth().height(200.dp) else Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.66f)) {
             state.picture(shown)?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to panel, 0.2f to panel.copy(alpha = 0.85f), 0.6f to Color.Transparent)))
+            Box(Modifier.fillMaxSize().background(
+              if (isNarrow) Brush.verticalGradient(0.5f to Color.Transparent, 1f to panel)
+              else Brush.horizontalGradient(0f to panel, 0.2f to panel.copy(alpha = 0.85f), 0.6f to Color.Transparent)
+            ))
           }
           val hasDescription = movies[shown.infoKey]?.description?.isNotEmpty() == true
-          Column(Modifier.align(if (hasDescription) Alignment.TopStart else Alignment.CenterStart).fillMaxWidth(0.5f).padding(start = 28.dp, top = if (hasDescription) 24.dp else 0.dp, end = 12.dp)) {
-            Text(title(shown), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+          Column(
+            if (isNarrow) Modifier.fillMaxWidth().padding(start = 16.dp, top = 176.dp, end = 16.dp)
+            else Modifier.align(if (hasDescription) Alignment.TopStart else Alignment.CenterStart).fillMaxWidth(0.5f)
+              .padding(start = 28.dp, top = if (hasDescription) 24.dp else 0.dp, end = 12.dp)
+          ) {
+            Text(title(shown), style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = if (isNarrow) 1 else 2, overflow = TextOverflow.Ellipsis)
             Text(details(shown), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             movies[shown.infoKey]?.description?.takeIf { it.isNotEmpty() }?.let {
-              Text(it, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)
+              Text(it, Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = if (isNarrow) 2 else 3, overflow = TextOverflow.Ellipsis)
             }
           }
         }
       }
       Text(
         if (left != null) "▶  $action" else action,
-        Modifier.align(Alignment.BottomStart).padding(start = 28.dp, bottom = 22.dp)
+        Modifier.align(Alignment.BottomStart).padding(start = if (isNarrow) 16.dp else 28.dp, bottom = if (isNarrow) 16.dp else 22.dp)
           .background(MaterialTheme.colorScheme.primary, CircleShape).padding(horizontal = 16.dp, vertical = 6.dp),
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onPrimary,
