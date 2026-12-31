@@ -1,0 +1,107 @@
+package com.tv.shelf.player.ui
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
+import androidx.tv.material3.Text
+
+/**
+ * Anything to choose, with a remote control as well as with a finger. What is selected turns white and rises.
+ * Under a finger nothing is ever selected, so there the main thing, [isMain], is always white.
+ * [rest] is what it lies on otherwise. Without one, only the content shows.
+ */
+@Composable
+fun Pressable(
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+  shape: Shape = CircleShape,
+  rest: Panel? = Panel.Button,
+  lift: Float = 1.06f,
+  isMain: Boolean = false,
+  label: String? = null,
+  role: Role = Role.Button,
+  content: @Composable BoxScope.() -> Unit,
+) {
+  val events = remember { MutableInteractionSource() }
+  val isFocused by events.collectIsFocusedAsState()
+  val isPressed by events.collectIsPressedAsState()
+  val isLit = isFocused || isMain && !LocalLayout.current.isTv
+  // Only read while drawing. Composing anew for every frame is too much for a slow TV.
+  val scale = animateFloatAsState(if (isPressed) 0.97f else if (isFocused) lift else 1f, if (isPressed) tween(90) else settling(), label = "scale")
+  val light = animateFloatAsState(if (isLit) 1f else 0f, tween(120), label = "light")
+  Box(
+    modifier
+      .zIndex(if (isFocused) 1f else 0f)
+      .graphicsLayer {
+        scaleX = scale.value
+        scaleY = scale.value
+        // A shadow would show through glass.
+        shadowElevation = if (isFocused) 16.dp.toPx() * light.value else 0f
+        this.shape = shape
+      }
+      .then(if (rest != null) Modifier.panel(rest, shape) else Modifier)
+      .drawBehind { if (light.value > 0f) drawOutline(shape.createOutline(size, layoutDirection, this), Color.White, alpha = light.value) }
+      .clickable(events, indication = null, role = role, onClick = onClick)
+      .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
+    contentAlignment = Alignment.Center,
+  ) {
+    CompositionLocalProvider(LocalContentColor provides if (isLit) Night else Color.White) {
+      // The label says it all. A screen reader would otherwise read out the text as well.
+      if (label == null) content() else Box(Modifier.clearAndSetSemantics {}, contentAlignment = Alignment.Center, content = content)
+    }
+  }
+}
+
+/** Big enough for a finger, and a little smaller for a remote, which never misses. */
+val ButtonHeight: Dp @Composable get() = if (LocalLayout.current.isTv) 44.dp else 50.dp
+
+@Composable
+fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, isMain: Boolean = false, height: Dp = ButtonHeight) {
+  Pressable(onClick, modifier.height(height), isMain = isMain) {
+    Row(
+      Modifier.padding(start = if (icon != null) height / 3 else height / 2.2f, end = height / 2.2f),
+      verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+      if (icon != null) Icon(icon, null, Modifier.size(height / 2.2f))
+      Text(text, style = Type.Button, maxLines = 1)
+    }
+  }
+}
+
+@Composable
+fun RoundButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = ButtonHeight, iconSize: Dp = size * 0.46f, isMain: Boolean = false) {
+  Pressable(onClick, modifier.defaultMinSize(size, size), isMain = isMain, label = label) { Icon(icon, null, Modifier.size(iconSize)) }
+}

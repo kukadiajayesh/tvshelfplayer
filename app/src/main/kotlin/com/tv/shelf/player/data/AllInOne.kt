@@ -55,6 +55,10 @@ class AllInOne(private val state: LibraryState) {
   /** Whether [video] stands for itself, and so has a page of its own, unlike an episode or a lesson in a folder. */
   fun isFilm(video: Video) = video.id !in episodes && (video.id in loose || video.title.isSpecific)
   private val episodes by lazy { series.flatMap { it.videos }.map { it.id }.toSet() }
+
+  /** The show that [video] is an episode of. */
+  fun showOf(video: Video): Series? = showsByEpisode[video.id]
+  private val showsByEpisode by lazy { series.flatMap { show -> show.episodes.map { it.video.id to show } }.toMap() }
   private val loose by lazy { looseVideos.map { it.id }.toSet() }
 
   fun source(video: Video) = when {

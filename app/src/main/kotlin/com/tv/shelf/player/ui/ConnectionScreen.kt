@@ -1,47 +1,57 @@
 package com.tv.shelf.player.ui
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.MaterialTheme
+import androidx.compose.ui.zIndex
 import androidx.tv.material3.Text
 import com.tv.shelf.player.data.PcConfig
 import kotlinx.coroutines.launch
+
+/** What to fill in, and the help for it. */
+private enum class Ask(val label: String, val hint: String, val title: String, val help: String) {
+  Host("IP address", "Such as 192.168.1.20", "Find the IP address", "On the PC, open Command Prompt, type ipconfig and read the line “IPv4 Address”."),
+  Username("Username", "Windows name or email", "The account on that PC", "The name you sign in to Windows with. For a Microsoft account, use its email address."),
+  Password("Password", "", "Its password", "Use the password of that account. A Windows PIN does not work over the network."),
+  Shares("Share names", "Optional, with commas", "Share a drive", "On the PC, right-click the drive, then Properties, Sharing, Advanced Sharing. Tick “Share this folder”. Leave this empty to use every shared drive."),
+  Name("Name", "Optional", "A name you will recognise", "Shown next to its films, such as Study PC."),
+}
 
 /** Asks for a PC's address and account, and only saves them once they work. [onRemove] is missing for a new PC. */
 @Composable
@@ -55,14 +65,18 @@ fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, 
   var isConnecting by remember { mutableStateOf(false) }
   var isSureToRemove by remember { mutableStateOf(false) }
   var error by remember { mutableStateOf<String?>(null) }
+  /** The field the help is about. */
+  var asked by rememberSaveable { mutableIntStateOf(0) }
   val scope = rememberCoroutineScope()
   val first = remember { FocusRequester() }
+  val layout = LocalLayout.current
   FocusFirst(first)
 
   fun submit() {
     if (isConnecting) return
     if (host.isBlank()) {
       error = "Enter the PC's IP address."
+      if (layout.isTv) first.requestFocus()
       return
     }
     isConnecting = true
@@ -75,120 +89,101 @@ fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, 
   }
 
   @Composable
-  fun Form(modifier: Modifier) =
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Text(if (onRemove == null) "Add a PC" else current.label, Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.headlineMedium)
-      Field("IP address of the PC", host, { host = it }, Modifier.focusRequester(first), KeyboardType.Uri)
-      Field("Windows username or account email", username, { username = it })
-      Field("Password", password, { password = it }, keyboardType = KeyboardType.Password)
-      Field("Share names (optional, separated by commas)", shares, { shares = it })
-      Field("Your name for this PC (optional)", name, { name = it }, imeAction = ImeAction.Done)
-      @Composable
-      fun Buttons() {
-        Button(onClick = ::submit) { Text(if (isConnecting) "Connecting…" else "Connect") }
-        if (onRemove != null) OutlinedButton(onClick = {
+  fun Line(ask: Ask, value: String, keyboardType: KeyboardType = KeyboardType.Text, imeAction: ImeAction = ImeAction.Next, onChange: (String) -> Unit) {
+    Field(
+      ask.label, value, onChange, hint = ask.hint, keyboardType = keyboardType, imeAction = imeAction,
+      modifier = Modifier.zIndex(if (asked == ask.ordinal) 1f else 0f).then(if (ask == Ask.Host) Modifier.focusRequester(first) else Modifier).onFocusChanged { if (it.hasFocus) asked = ask.ordinal },
+    ) { isFocused, text ->
+      val scale by animateFloatAsState(if (isFocused && !layout.isNarrow) 1.035f else 1f, settling(), label = "scale")
+      val shape = RoundedCornerShape(20.dp)
+      val ink = if (isFocused) Night else Color.White
+      val row = Modifier.fillMaxWidth().graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+        shadowElevation = if (isFocused) 14.dp.toPx() else 0f
+        this.shape = shape
+      }.background(if (isFocused) Color.White else Color.Transparent, shape).padding(horizontal = 20.dp)
+      if (layout.isNarrow) Column(row.padding(vertical = 10.dp)) {
+        Text(ask.label, style = Type.Note, color = ink.copy(alpha = 0.76f))
+        text()
+      } else Row(row.height(58.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        Text(ask.label, Modifier.width(118.dp), style = Type.Button, color = ink)
+        text()
+      }
+    }
+  }
+
+  @Composable
+  fun Form(modifier: Modifier) {
+    Column(modifier) {
+      Text(if (onRemove == null) "Add a PC" else current.label, style = Type.fitting(current.label, Type.Page), maxLines = 1)
+      PanelList(Modifier.padding(top = 18.dp)) {
+        Line(Ask.Host, host, KeyboardType.Uri) { host = it }
+        Line(Ask.Username, username) { username = it }
+        Line(Ask.Password, password, KeyboardType.Password) { password = it }
+        Line(Ask.Shares, shares) { shares = it }
+        Line(Ask.Name, name, imeAction = ImeAction.Done) { name = it }
+      }
+      Row(Modifier.padding(top = 22.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        PillButton(if (isConnecting) "Connecting…" else "Connect", ::submit, isMain = true, height = 50.dp)
+        if (onRemove != null) PillButton(if (isSureToRemove) "Press again to remove" else "Remove", {
           if (!isSureToRemove) isSureToRemove = true
           else if (!isConnecting) scope.launch {
             isConnecting = true
             onRemove()
             onDone()
           }
-        }) { Text(if (isSureToRemove) "Press again to remove" else "Remove") }
-      }
-
-      @Composable
-      fun Problem(modifier: Modifier) {
-        error?.let { Text(it, modifier, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-      }
-
-      if (LocalLayout.current.isTv) {
+        }, height = 50.dp)
         // Beside the buttons: below them it could end up outside the visible part of the picture.
-        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-          Buttons()
-          Problem(Modifier.weight(1f))
-        }
-      } else {
-        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { Buttons() }
-        Problem(Modifier)
+        if (!layout.isNarrow) Problem(error, Modifier.weight(1f))
       }
+      if (layout.isNarrow) Problem(error, Modifier.padding(top = 16.dp))
     }
+  }
 
   @Composable
-  fun Hints(modifier: Modifier) =
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-      Hint("Find the IP address", "On the PC, open Command Prompt, type ipconfig and read the line “IPv4 Address”.")
-      Hint("Share a drive", "Right-click the drive, then Properties, Sharing, Advanced Sharing. Tick “Share this folder”.")
-      Hint("What you will see", "Only videos in the Downloads folder of each shared drive, such as D:\\Downloads.")
-    }
-
-  val page = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = EdgeH, vertical = EdgeV)
-  if (LocalLayout.current.isNarrow) {
-    Column(page, verticalArrangement = Arrangement.spacedBy(32.dp)) {
-      Form(Modifier)
-      Hints(Modifier)
-    }
-  } else {
-    Row(page, horizontalArrangement = Arrangement.spacedBy(56.dp)) {
-      Form(Modifier.weight(1f))
-      Hints(Modifier.weight(0.8f).padding(top = 52.dp))
-    }
-  }
-}
-
-@Composable
-private fun Hint(title: String, text: String) {
-  Column {
-    Text(title, style = MaterialTheme.typography.titleMedium)
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-  }
-}
-
-@Composable
-internal fun Field(
-  label: String,
-  value: String,
-  onChange: (String) -> Unit,
-  modifier: Modifier = Modifier,
-  keyboardType: KeyboardType = KeyboardType.Text,
-  imeAction: ImeAction = ImeAction.Next,
-) {
-  val focus = LocalFocusManager.current
-  val keyboard = LocalSoftwareKeyboardController.current
-  val needsFocus = rememberNeedsFocus()
-  val colors = MaterialTheme.colorScheme
-  OutlinedTextField(
-    value = value,
-    onValueChange = onChange,
-    // A text field would otherwise keep up, down and OK for itself and trap a remote control.
-    modifier = modifier.fillMaxWidth().onPreviewKeyEvent { event ->
-      val action: (() -> Unit)? = when (event.key) {
-        Key.DirectionUp -> ({ focus.moveFocus(FocusDirection.Up) })
-        Key.DirectionDown -> ({ focus.moveFocus(FocusDirection.Down) })
-        Key.DirectionCenter -> ({ keyboard?.show() })
-        else -> null
+  fun Help(modifier: Modifier) {
+    val ask = Ask.entries[asked]
+    Column(modifier.panel(Panel.Menu, RoundedCornerShape(26.dp)).padding(horizontal = 24.dp, vertical = 22.dp)) {
+      Text(ask.title, style = Type.Section.copy(fontWeight = FontWeight.Bold))
+      Text(ask.help, Modifier.padding(top = 8.dp), style = Type.Body, color = Color.White.copy(alpha = 0.92f))
+      if (ask == Ask.Host) Column(Modifier.padding(top = 16.dp).fillMaxWidth().background(Night, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 12.dp)) {
+        val mono = Type.Note.copy(fontFamily = FontFamily.Monospace, fontSize = Type.Note.fontSize * 0.92f)
+        Text("C:\\> ipconfig", Modifier.padding(horizontal = 6.dp), style = mono, color = Quiet, maxLines = 1)
+        Text("Subnet Mask    255.255.255.0", Modifier.padding(horizontal = 6.dp, vertical = 2.dp), style = mono, color = Quiet, maxLines = 1)
+        Text("IPv4 Address   192.168.1.20", Modifier.background(Color.White, RoundedCornerShape(7.dp)).padding(horizontal = 6.dp, vertical = 2.dp), style = mono.copy(fontWeight = FontWeight.Bold), color = Night, maxLines = 1)
       }
-      if (action != null && event.type == KeyEventType.KeyDown) action()
-      action != null
-    },
-    label = { androidx.compose.material3.Text(label) },
-    singleLine = true,
-    visualTransformation = if (keyboardType == KeyboardType.Password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-    keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = keyboardType, imeAction = imeAction),
-    keyboardActions = KeyboardActions(
-      onNext = { focus.moveFocus(FocusDirection.Down) },
-      onDone = {
-        keyboard?.hide()
-        if (needsFocus()) focus.moveFocus(FocusDirection.Down) else focus.clearFocus()
-      },
-    ),
-    colors = OutlinedTextFieldDefaults.colors(
-      focusedTextColor = colors.onSurface,
-      unfocusedTextColor = colors.onSurface,
-      focusedBorderColor = colors.primary,
-      unfocusedBorderColor = colors.onSurfaceVariant,
-      focusedLabelColor = colors.primary,
-      unfocusedLabelColor = colors.onSurfaceVariant,
-      cursorColor = colors.primary,
-    ),
-  )
+    }
+  }
+
+  @Composable
+  fun Where(modifier: Modifier) = Text("Only videos in the Downloads folder of each shared drive are shown, such as D:\\Downloads.", modifier, style = Type.Note, color = Quiet)
+
+  AmbientBackground(shade = 0.66f)
+  Box(Modifier.fillMaxSize().imePadding()) {
+    val page = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+    if (layout.isNarrow) {
+      Column(page.padding(start = EdgeH, end = EdgeH, top = EdgeTop + 60.dp, bottom = EdgeBottom)) {
+        Form(Modifier)
+        Help(Modifier.padding(top = 28.dp))
+        Where(Modifier.padding(top = 16.dp))
+      }
+      BackButton()
+    } else {
+      Row(page.padding(start = EdgeH, end = EdgeH, top = EdgeTop, bottom = EdgeBottom), Arrangement.spacedBy(40.dp)) {
+        Form(Modifier.weight(1f).widthIn(max = 560.dp))
+        // The help goes along with the field it explains.
+        val down by animateDpAsState(58.dp * asked * 0.85f, settling(), label = "help")
+        Box(Modifier.weight(0.66f).height(474.dp)) {
+          Help(Modifier.offset { IntOffset(0, (62.dp + down).roundToPx()) })
+          Where(Modifier.align(Alignment.BottomStart).graphicsLayer { alpha = if (asked < 3) 1f else 0f })
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun Problem(text: String?, modifier: Modifier) {
+  if (text != null) Text(text, modifier, style = Type.Note.copy(fontWeight = FontWeight.SemiBold), color = Alarm)
 }

@@ -15,7 +15,7 @@ import com.tv.shelf.player.movies.Subjects
 import com.tv.shelf.player.movies.TitleStore
 import com.tv.shelf.player.movies.Tmdb
 import com.tv.shelf.player.movies.onlyFilm
-import com.tv.shelf.player.ui.KeepInLowerHalf
+import com.tv.shelf.player.ui.RestAt
 import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -23,7 +23,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MovieInfoTest {
@@ -84,14 +83,15 @@ class MovieInfoTest {
     assertNull(film("Lesson 1.mp4"))
   }
 
-  @Test fun showsTheTopOfAShowAgain() {
-    val spec = KeepInLowerHalf(below = 64f)
-    // The first row under the header asks for more than there is above it, so the page is at its top.
-    assertTrue(spec.calculateScrollDistance(257f, 110f, 540f) <= 0)
-    // Back up from below, where it is in view already but the header is not.
-    assertEquals(-180f, spec.calculateScrollDistance(90f, 110f, 540f))
-    assertEquals(0f, spec.calculateScrollDistance(300f, 110f, 540f))
-    assertEquals(180f, spec.calculateScrollDistance(450f, 110f, 540f))
+  @Test fun keepsTheSelectionInItsPlace() {
+    val spec = RestAt(164f)
+    // Whatever is selected moves there, from below and from above.
+    assertEquals(214f, spec.calculateScrollDistance(378f, 110f, 540f))
+    assertEquals(-214f, spec.calculateScrollDistance(-50f, 110f, 540f))
+    assertEquals(0f, spec.calculateScrollDistance(164f, 110f, 540f))
+    // On the way back to the featured film the list scrolls to its top by itself.
+    spec.isOff = true
+    assertEquals(0f, spec.calculateScrollDistance(378f, 110f, 540f))
   }
 
   @Test fun takesOnlySureMatches() {

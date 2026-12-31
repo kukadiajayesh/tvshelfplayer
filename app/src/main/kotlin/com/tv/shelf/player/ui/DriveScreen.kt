@@ -3,24 +3,37 @@ package com.tv.shelf.player.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.tv.shelf.player.gdrive.DriveStatus
 import com.tv.shelf.player.gdrive.GoogleDrive
@@ -35,36 +48,62 @@ fun DriveScreen(drive: GoogleDrive, onDone: () -> Unit) {
     drive.refresh()
   }
 
-  when (val status = state.status) {
-    DriveStatus.Loading -> Message("Looking for videos on Google Drive…")
-    DriveStatus.Ready -> {
-      val count = state.drive?.downloads?.videoCount ?: 0
-      Message(if (count == 0) "Connected, but there are no videos in My Drive yet." else "Connected. ${videoCount(count)} from Google Drive are on the home screen.", "Done", onDone)
+  AmbientBackground(shade = 0.5f)
+  Box(Modifier.fillMaxSize().padding(start = EdgeH, end = EdgeH, top = EdgeTop, bottom = EdgeBottom), contentAlignment = Alignment.Center) {
+    // One sheet that grows and shrinks with what it has to say.
+    Column(
+      Modifier.widthIn(max = 560.dp).fillMaxWidth().panel(Panel.Menu, RoundedCornerShape(38.dp)).verticalScroll(rememberScrollState()).animateContentSize(settling()).padding(horizontal = 36.dp, vertical = 34.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      when (val status = state.status) {
+        DriveStatus.Loading -> Message(Icons.Cloud, "Looking for videos", "This can take a moment the first time.", isWaiting = true)
+        DriveStatus.Ready -> {
+          val count = state.drive?.downloads?.videoCount ?: 0
+          Message(
+            Icons.Check, "Google Drive is connected",
+            if (count == 0) "There are no videos in My Drive yet." else "${videoCount(count)} from Google Drive ${if (count == 1) "is" else "are"} on the home screen.", "Done", onDone,
+          )
+        }
+        is DriveStatus.Problem -> Message(Icons.Alert, "Google Drive did not answer", status.message, "Try again", drive::refresh)
+        is DriveStatus.SignedOut -> Message(
+          if (signInProblem != null) Icons.Alert else Icons.Cloud, "Add Google Drive",
+          signInProblem ?: "Its videos appear on the home screen beside the ones from your PCs.", "Sign in with Google",
+          { signIn.launch(IntentSenderRequest.Builder(status.prompt.intentSender).build()) },
+          facts = listOf(Icons.User to "Uses the Google account on this device", Icons.Check to "Can read your files, never change them"),
+        )
+      }
     }
-    is DriveStatus.Problem -> Message(status.message, "Try again", drive::refresh)
-    is DriveStatus.SignedOut -> Message(
-      signInProblem ?: "Use the Google account on this device to add the videos from its Drive. The app can only read files, never change them.",
-      "Sign in with Google",
-    ) { signIn.launch(IntentSenderRequest.Builder(status.prompt.intentSender).build()) }
   }
+  if (LocalLayout.current.isNarrow) BackButton()
 }
 
 @Composable
-private fun Message(text: String, action: String? = null, onAction: () -> Unit = {}) {
-  Column(Modifier.fillMaxSize().padding(horizontal = EdgeH, vertical = EdgeV), verticalArrangement = Arrangement.Center) {
-    Text("Google Drive", style = MaterialTheme.typography.headlineMedium)
-    Text(text, Modifier.widthIn(max = 620.dp).padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    // Android gives a button that replaces the focused one its focus too early for the button to
-    // notice, and it would not look focused. One frame later there is nothing left to replace.
+private fun Message(icon: ImageVector, title: String, text: String, action: String? = null, onAction: () -> Unit = {}, isWaiting: Boolean = false, facts: List<Pair<ImageVector, String>> = emptyList()) {
+  Icon(icon, null, Modifier.size(60.dp))
+  Text(title, Modifier.padding(top = 14.dp), style = Type.Title, textAlign = TextAlign.Center)
+  Text(text, Modifier.padding(top = 8.dp), style = Type.balanced(Type.Lead), color = Color.White.copy(alpha = 0.92f), textAlign = TextAlign.Center)
+  if (isWaiting) Waiting(Modifier.padding(top = 26.dp))
+  if (facts.isNotEmpty()) Column(Modifier.padding(top = 22.dp), Arrangement.spacedBy(12.dp)) {
+    facts.forEach { (sign, fact) ->
+      Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(sign, null, Modifier.size(24.dp))
+        Text(fact, style = Type.Body)
+      }
+    }
+  }
+  if (action == null) return
+  // Android gives a button that replaces the focused one its focus too early for the button to
+  // notice, and it would not look focused. One frame later there is nothing left to replace.
+  key(action) {
     var isReady by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
       withFrameNanos {}
       isReady = true
     }
-    if (action != null && isReady) {
+    if (isReady) {
       val button = remember { FocusRequester() }
       FocusFirst(button)
-      Button(onClick = onAction, Modifier.focusRequester(button)) { Text(action) }
+      PillButton(action, onAction, Modifier.padding(top = 28.dp).widthIn(min = 280.dp).focusRequester(button), isMain = true, height = 54.dp)
     }
   }
 }

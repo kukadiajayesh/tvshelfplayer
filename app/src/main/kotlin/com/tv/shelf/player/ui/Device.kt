@@ -4,13 +4,23 @@ import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.focusGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 /** Whether this is a TV, and not a phone or tablet. */
@@ -19,26 +29,39 @@ val Context.isTv: Boolean
     getSystemService(UiModeManager::class.java).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
 
 /** How to lay things out in the space there is right now, which on a phone changes with every turn. */
-data class Layout(val isTv: Boolean, val width: Dp, val height: Dp) {
+data class Layout(
+  val isTv: Boolean, val width: Dp, val height: Dp,
+  /** What system bars and cutouts take. Pictures go under them, everything else stays clear. */
+  val safeTop: Dp = 0.dp, val safeBottom: Dp = 0.dp, val safeSide: Dp = 0.dp,
+) {
   /** Too narrow for two things side by side, like a phone held upright. */
   val isNarrow get() = !isTv && width < 600.dp
   /** Hardly room for more than one row, like a phone on its side. */
   val isLow get() = !isTv && height < 480.dp
   /** TVs may crop the outer edge of the picture, so nothing important goes there. */
-  val edgeH get() = if (isTv) 48.dp else if (isNarrow) 16.dp else 24.dp
-  val edgeV get() = if (isTv) 27.dp else 16.dp
-  val gap get() = if (isNarrow) 12.dp else 20.dp
+  val edgeH get() = (if (isTv) 48.dp else if (isNarrow) 20.dp else 28.dp) + safeSide
+  val edgeTop get() = (if (isTv) 27.dp else 14.dp) + safeTop
+  val edgeBottom get() = (if (isTv) 27.dp else 20.dp) + safeBottom
+  val gap get() = if (isNarrow) 14.dp else 22.dp
   val columns get() = if (isTv) 4 else (width / 210.dp).toInt().coerceIn(2, 8)
-  val cardWidth get() = if (isNarrow) 168.dp else 196.dp
+  val cardWidth get() = if (isNarrow) 200.dp else 196.dp
 }
 
 val LocalLayout = staticCompositionLocalOf { Layout(isTv = true, 960.dp, 540.dp) }
 
 @Composable
-fun currentLayout(isTv: Boolean): Layout = LocalConfiguration.current.let { Layout(isTv, it.screenWidthDp.dp, it.screenHeightDp.dp) }
+fun currentLayout(isTv: Boolean): Layout {
+  val screen = LocalConfiguration.current
+  // A TV has no bars or cutouts, and its own margins.
+  if (isTv) return Layout(true, screen.screenWidthDp.dp, screen.screenHeightDp.dp)
+  val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+  val side = maxOf(safe.calculateLeftPadding(LayoutDirection.Ltr), safe.calculateRightPadding(LayoutDirection.Ltr))
+  return Layout(false, screen.screenWidthDp.dp, screen.screenHeightDp.dp, safe.calculateTopPadding(), safe.calculateBottomPadding(), side)
+}
 
 val EdgeH: Dp @Composable get() = LocalLayout.current.edgeH
-val EdgeV: Dp @Composable get() = LocalLayout.current.edgeV
+val EdgeTop: Dp @Composable get() = LocalLayout.current.edgeTop
+val EdgeBottom: Dp @Composable get() = LocalLayout.current.edgeBottom
 
 /**
  * Tells whether something has to be selected, as for a remote or keyboard. Under a finger that would only look odd.
@@ -56,3 +79,24 @@ fun FocusFirst(requester: FocusRequester) {
   val needsFocus = rememberNeedsFocus()
   LaunchedEffect(Unit) { if (needsFocus()) requester.requestFocus() }
 }
+
+/**
+ * At its left and right end the selection stays put, instead of jumping to whatever else is in that direction.
+ * Going up leads to [above], if that is not simply what is nearest.
+ */
+fun Modifier.keepsSideways(above: FocusRequester? = null) = focusProperties {
+  onExit = {
+    if (requestedFocusDirection == FocusDirection.Left || requestedFocusDirection == FocusDirection.Right) cancelFocusChange()
+    else if (requestedFocusDirection == FocusDirection.Up) above?.requestFocus()
+  }
+}.focusGroup()
+
+/** The selection leaves only towards [side]. */
+fun Modifier.leavesOnly(side: FocusDirection) = focusProperties {
+  onExit = { if (requestedFocusDirection in sides && requestedFocusDirection != side) cancelFocusChange() }
+}.focusGroup()
+
+private val sides = setOf(FocusDirection.Left, FocusDirection.Right, FocusDirection.Up, FocusDirection.Down)
+
+/** Goes back to the screen before. A phone needs a button for that on a page without bars. */
+val LocalBack = staticCompositionLocalOf<() -> Unit> { {} }

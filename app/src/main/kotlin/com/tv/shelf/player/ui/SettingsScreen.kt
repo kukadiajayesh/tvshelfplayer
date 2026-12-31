@@ -1,24 +1,40 @@
 package com.tv.shelf.player.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Border
-import androidx.tv.material3.CardDefaults
-import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
 import com.tv.shelf.player.data.LibraryState
 import com.tv.shelf.player.data.PcConfig
@@ -26,6 +42,13 @@ import com.tv.shelf.player.data.PcShare
 import com.tv.shelf.player.data.isOnGoogleDrive
 import com.tv.shelf.player.gdrive.DriveState
 import com.tv.shelf.player.gdrive.DriveStatus
+
+/** One line of the settings. [short] stands in the list, [status] and [about] say it in full. */
+private class Setting(
+  val key: String, val icon: ImageVector, val name: String,
+  val short: String, val status: String, val about: String,
+  val isProblem: Boolean = false, val onClick: () -> Unit,
+)
 
 /** Everything the videos come from: each PC, Google Drive, and the way to add another PC. Also what plays them. */
 @Composable
@@ -35,57 +58,109 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
     // The one that was open may have been removed.
     exists = { key -> !key.startsWith("pc|") || state.pcs.any { key == "pc|${it.id}" } },
   )
-  LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = EdgeH, vertical = EdgeV), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-    item(key = "title") {
-      Column(Modifier.padding(bottom = 6.dp)) {
-        Text("Settings", style = MaterialTheme.typography.headlineMedium)
-        Text("Videos from all connections are shown together.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+  val pcs = state.pcs.map { pc ->
+    val problem = state.problems[pc.id]
+    val count = state.drives.filter { PcShare.pcId(it.share) == pc.id && !it.downloads.isOnGoogleDrive }.sumOf { it.downloads.videoCount }
+    val skipped = state.skipped[pc.id]?.let { "Skipped: ${it.joinToString()}." }
+    val address = "At ${pc.host}" + if (pc.username.isNotBlank()) ", signed in as ${pc.username}." else "."
+    Setting(
+      "pc|${pc.id}", Icons.Pc, pc.label,
+      if (problem != null) "Not connected" else if (state.isScanning) "Looking…" else videoCount(count),
+      problem ?: if (state.isScanning) "Looking for videos…" else "Connected, ${videoCount(count)}",
+      listOfNotNull(skipped, address, "Open it to change the account or to remove this PC.").joinToString(" "), problem != null,
+    ) { onPc(pc) }
+  }
+  val add = Setting("add", Icons.Plus, "Add a PC", "", "Another computer on this network", "You need its IP address and the account you sign in to Windows with.", onClick = onAdd)
+  val driveProblem = (drive.status as? DriveStatus.Problem)?.message
+  val driveCount = videoCount(drive.drive?.downloads?.videoCount ?: 0)
+  val google = Setting(
+    "drive", Icons.Cloud, "Google Drive",
+    when (drive.status) {
+      DriveStatus.Loading -> "Checking…"
+      DriveStatus.Ready -> driveCount
+      is DriveStatus.SignedOut -> "Not connected"
+      is DriveStatus.Problem -> "Not working"
+    },
+    when (drive.status) {
+      DriveStatus.Loading -> "Checking…"
+      DriveStatus.Ready -> "Connected, $driveCount"
+      is DriveStatus.SignedOut -> "Not connected"
+      is DriveStatus.Problem -> driveProblem.orEmpty()
+    },
+    "Uses the Google account on this device. The app can read your files, never change them.", driveProblem != null, onDrive,
+  )
+  val playing = Setting("player", Icons.Film, "Video player", player, if (player == APP_NAME) "$player, built in" else player, "What opens when you play something. Other players on this device work too.", onClick = onPlayer)
+  val settings = pcs + google + add + playing
+  var selected by remember { mutableStateOf(focus.initial) }
+  val shown = settings.firstOrNull { it.key == selected } ?: settings.first()
+
+  @Composable
+  fun Row(setting: Setting) = SettingRow(setting, Modifier.remembered(focus, setting.key).onFocusChanged { if (it.hasFocus) selected = setting.key }, isFull = !LocalLayout.current.isTv)
+
+  @Composable
+  fun Lists(modifier: Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    PanelList { (pcs + google + add).forEach { Row(it) } }
+    PanelList { Row(playing) }
+  }
+
+  AmbientBackground()
+  if (LocalLayout.current.isNarrow) {
+    val scroll = rememberScrollState()
+    Layered(behind = {
+      Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = EdgeH, end = EdgeH, top = EdgeTop + 64.dp, bottom = EdgeBottom)) {
+        Text("Settings", Modifier.padding(bottom = 16.dp), style = Type.Page)
+        Lists(Modifier)
+      }
+    }, Modifier.fillMaxSize()) {
+      TopEdge(scroll.canScrollBackward)
+      BackButton(Modifier.align(Alignment.TopStart))
+    }
+    return
+  }
+  Row(Modifier.fillMaxSize().padding(horizontal = EdgeH), Arrangement.spacedBy(48.dp)) {
+    Column(Modifier.weight(0.42f).fillMaxHeight().padding(top = EdgeTop, bottom = EdgeBottom)) {
+      Text("Settings", style = Type.Page)
+      // With a finger nothing is selected that this could be about.
+      if (LocalLayout.current.isTv) AnimatedContent(
+        shown.key, Modifier.padding(top = 56.dp),
+        // Comes from where the selection is going.
+        transitionSpec = {
+          val down = settings.indexOfFirst { it.key == targetState } > settings.indexOfFirst { it.key == initialState }
+          (fadeIn(tween(220)) + slideInVertically(settling()) { if (down) 48 else -48 }) togetherWith fadeOut(tween(120))
+        }, label = "setting",
+      ) { key ->
+        val setting = settings.firstOrNull { it.key == key } ?: return@AnimatedContent
+        Column {
+          Icon(setting.icon, null, Modifier.offset(x = (-9).dp).size(76.dp))
+          Text(setting.name, Modifier.padding(top = 14.dp), style = Type.Title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+          Text(setting.status, Modifier.padding(top = 6.dp), style = Type.Button, color = if (setting.isProblem) Alarm else Color.White, maxLines = 5, overflow = TextOverflow.Ellipsis)
+          Text(setting.about, Modifier.padding(top = 10.dp), style = Type.Body, color = Color.White.copy(alpha = 0.84f))
+        }
       }
     }
-    items(state.pcs, key = { "pc|${it.id}" }) { pc ->
-      val problem = state.problems[pc.id]
-      val count = state.drives.filter { PcShare.pcId(it.share) == pc.id && !it.downloads.isOnGoogleDrive }.sumOf { it.downloads.videoCount }
-      val status = when {
-        problem != null -> problem
-        state.isScanning -> "Scanning…"
-        else -> listOfNotNull("Connected", videoCount(count), state.skipped[pc.id]?.let { "Skipped: ${it.joinToString()}" }).joinToString(" · ")
-      }
-      val address = listOfNotNull(pc.host.takeIf { pc.name.isNotBlank() }, pc.username.takeIf { it.isNotBlank() }).joinToString(" · ")
-      Entry(pc.label, address, status, problem != null, { onPc(pc) }, Modifier.remembered(focus, "pc|${pc.id}"))
-    }
-    item(key = "add") { Entry("Add a PC", "Connect to another computer on this network", null, false, onAdd, Modifier.remembered(focus, "add")) }
-    item(key = "drive") {
-      val problem = (drive.status as? DriveStatus.Problem)?.message
-      val status = when (drive.status) {
-        DriveStatus.Loading -> "Checking…"
-        DriveStatus.Ready -> "Connected · ${videoCount(drive.drive?.downloads?.videoCount ?: 0)}"
-        is DriveStatus.SignedOut -> "Not connected"
-        is DriveStatus.Problem -> problem
-      }
-      Entry("Google Drive", "Videos from the Google account on this device", status, problem != null, onDrive, Modifier.remembered(focus, "drive"))
-    }
-    item(key = "player") { Entry("Video player", "What opens when you play something", player, false, onPlayer, Modifier.remembered(focus, "player")) }
+    Lists(Modifier.weight(0.58f).widthIn(max = 640.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(top = EdgeTop + 6.dp, bottom = EdgeBottom, start = 10.dp, end = 10.dp))
   }
 }
 
 @Composable
-internal fun Entry(title: String, details: String, status: String?, isProblem: Boolean, onClick: () -> Unit, modifier: Modifier) {
-  val shape = RoundedCornerShape(10.dp)
-  Card(
-    onClick = onClick,
-    modifier = modifier.widthIn(max = 640.dp).fillMaxWidth(),
-    shape = CardDefaults.shape(shape),
-    colors = CardDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    scale = CardDefaults.scale(focusedScale = 1.02f),
-    border = CardDefaults.border(focusedBorder = Border(BorderStroke(3.dp, MaterialTheme.colorScheme.primary), shape = shape)),
-  ) {
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-      if (details.isNotEmpty()) Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      if (status != null) {
-        val color: Color = if (isProblem) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-        Text(status, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 3, overflow = TextOverflow.Ellipsis)
+fun PanelList(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
+  Column(modifier.fillMaxWidth().panel(Panel.List, RoundedCornerShape(26.dp)).padding(6.dp), content = content)
+
+@Composable
+private fun SettingRow(setting: Setting, modifier: Modifier, isFull: Boolean) {
+  Pressable(setting.onClick, modifier.fillMaxWidth().heightIn(min = 66.dp), RoundedCornerShape(20.dp), rest = null, lift = 1.03f) {
+    val ink = LocalContentColor.current
+    val alarm = if (setting.isProblem && ink == Color.White) Alarm else ink
+    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+      Icon(setting.icon, null, Modifier.size(26.dp))
+      if (isFull) Column(Modifier.weight(1f)) {
+        Text(setting.name, style = Type.Row)
+        Text(setting.status, style = Type.Note, color = if (setting.isProblem) Alarm else Quiet)
+      } else {
+        Text(setting.name, Modifier.weight(1f), style = Type.Row, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(setting.short, style = Type.Button, color = alarm, maxLines = 1)
       }
+      Icon(Icons.Forward, null, Modifier.size(18.dp))
     }
   }
 }

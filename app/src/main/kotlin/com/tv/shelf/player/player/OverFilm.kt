@@ -1,0 +1,452 @@
+package com.tv.shelf.player.player
+
+import android.graphics.Bitmap
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.DefaultTrackNameProvider
+import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
+import androidx.tv.material3.Text
+import com.tv.shelf.player.app
+import com.tv.shelf.player.data.Video
+import com.tv.shelf.player.movies.ArtSize
+import com.tv.shelf.player.ui.ButtonHeight
+import com.tv.shelf.player.ui.Choice
+import com.tv.shelf.player.ui.EdgeBottom
+import com.tv.shelf.player.ui.EdgeH
+import com.tv.shelf.player.ui.EdgeTop
+import com.tv.shelf.player.ui.FocusFirst
+import com.tv.shelf.player.ui.FullPicture
+import com.tv.shelf.player.ui.Icons
+import com.tv.shelf.player.ui.LocalLayout
+import com.tv.shelf.player.ui.Menu
+import com.tv.shelf.player.ui.Night
+import com.tv.shelf.player.ui.Panel
+import com.tv.shelf.player.ui.PillButton
+import com.tv.shelf.player.ui.Pressable
+import com.tv.shelf.player.ui.RoundButton
+import com.tv.shelf.player.ui.Type
+import com.tv.shelf.player.ui.formatTime
+import com.tv.shelf.player.ui.keepsSideways
+import com.tv.shelf.player.ui.panel
+import com.tv.shelf.player.ui.settling
+import com.tv.shelf.player.ui.shadeOf
+import kotlinx.coroutines.delay
+
+private const val HIDE_AFTER_MS = 4_000L
+
+/** The video that plays after this one, while the viewer can still decide against it. */
+class Upcoming(val kind: String, val name: String, val about: String, val video: Video, val backdrop: String?, val seconds: Int, val onPlay: () -> Unit, val onStop: () -> Unit)
+
+/** What there is on the screen besides the film. */
+class OverFilm {
+  var player by mutableStateOf<Player?>(null)
+  var name by mutableStateOf("")
+  /** What it belongs to, such as the show and season. */
+  var about by mutableStateOf("")
+  var message by mutableStateOf<String?>(null)
+  var next by mutableStateOf<Upcoming?>(null)
+  var secondsLeft by mutableIntStateOf(0)
+
+  var isOpen by mutableStateOf(false)
+    private set
+  internal var touches by mutableIntStateOf(0)
+    private set
+
+  fun open() {
+    isOpen = true
+    touches++
+  }
+  fun close() { isOpen = false }
+  /** The viewer is doing something, so the controls stay. */
+  fun stay() { touches++ }
+}
+
+/** The picture of what comes next, behind the film that is stepping aside. */
+@Composable
+fun BehindFilm(state: OverFilm) {
+  val next = state.next ?: return
+  val app = LocalContext.current.app
+  // Taking a new still now would get in the way of the video that is about to start.
+  val picture by produceState<Bitmap?>(null, next) { value = next.backdrop?.let { app.art.load(it, ArtSize.SLIDE) } ?: app.thumbnails.saved(next.video) }
+  Box(Modifier.fillMaxSize()) {
+    picture?.let { FullPicture(remember(it) { it.asImageBitmap() }) }
+    Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to shadeOf(0.88f), 0.46f to shadeOf(0.58f), 0.8f to shadeOf(0.15f))))
+  }
+}
+
+/**
+ * Everything over the film: the controls, short messages, and what comes next.
+ * [onAside] moves the film: 0 fills the screen, 1 leaves room for what comes next.
+ */
+@Composable
+fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -> Unit, onAside: (Float) -> Unit) {
+  val aside = animateFloatAsState(if (state.next != null) 1f else 0f, settling(), label = "aside").value
+  SideEffect { onAside(aside) }
+  Box(Modifier.fillMaxSize()) {
+    val player = state.player
+    if (player != null && state.next == null) {
+      fun toggle() = if (state.isOpen) state.close() else state.open()
+      Box(
+        Modifier.fillMaxSize().pointerInput(state) { detectTapGestures { toggle() } }.semantics {
+          contentDescription = if (state.isOpen) "Hide player controls" else "Show player controls"
+          onClick { toggle(); true }
+        }
+      )
+      AnimatedVisibility(state.isOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(220))) { Controls(state, player, onSkip) }
+    }
+    AnimatedVisibility(state.next != null, enter = fadeIn(tween(300)), exit = fadeOut(tween(120))) {
+      // Still there while it fades out.
+      val next = remember { state.next }
+      if (next != null) NextUp(next, state.secondsLeft)
+    }
+    Message(state.message)
+  }
+}
+
+@Composable
+private fun BoxScope.Message(text: String?) {
+  var last by remember { mutableStateOf("") }
+  if (text != null) SideEffect { last = text }
+  AnimatedVisibility(
+    text != null, Modifier.align(Alignment.TopCenter).padding(top = EdgeTop, start = EdgeH, end = EdgeH),
+    enter = slideInVertically(settling()) { -it / 2 } + scaleIn(settling(), 0.94f) + fadeIn(tween(180)),
+    exit = slideOutVertically(settling()) { -it / 2 } + scaleOut(settling(), 0.94f) + fadeOut(tween(180)),
+  ) {
+    Text(
+      text ?: last,
+      Modifier.widthIn(max = 600.dp).panel(Panel.OverFilm, RoundedCornerShape(23.dp)).semantics { liveRegion = LiveRegionMode.Polite }.padding(horizontal = 24.dp, vertical = 12.dp),
+      style = Type.Button, textAlign = TextAlign.Center,
+    )
+  }
+}
+
+private enum class PlayerMenu { Subtitles, Sound, Speed }
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit) {
+  val layout = LocalLayout.current
+  // Changes with everything the player reports.
+  var news by remember { mutableIntStateOf(0) }
+  DisposableEffect(player) {
+    val listener = object : Player.Listener { override fun onEvents(player: Player, events: Player.Events) { news++ } }
+    player.addListener(listener)
+    onDispose { player.removeListener(listener) }
+  }
+  val position by produceState(player.currentPosition, player, news) {
+    while (true) {
+      value = player.currentPosition
+      delay(250)
+    }
+  }
+  val isPlaying = remember(news) { player.playWhenReady && player.playbackState != Player.STATE_ENDED }
+  val duration = remember(news) { player.duration.takeIf { it != C.TIME_UNSET } ?: 0L }
+  val tracks = remember(news) { player.currentTracks }
+  val hasNext = remember(news) { player.hasNextMediaItem() }
+  var menu by remember { mutableStateOf<PlayerMenu?>(null) }
+  var last by remember { mutableStateOf(PlayerMenu.Subtitles) }
+  val places = remember { mutableStateMapOf<PlayerMenu, Rect>() }
+  val buttons = remember { PlayerMenu.entries.associateWith { FocusRequester() } }
+  LaunchedEffect(state.touches, menu) {
+    if (menu != null) return@LaunchedEffect
+    delay(HIDE_AFTER_MS)
+    state.close()
+  }
+  val play = remember { FocusRequester() }
+  FocusFirst(play)
+  var isSeeking by remember { mutableStateOf(false) }
+
+  Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.3f), 0.26f to Color.Transparent, 0.44f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.86f)))) {
+    Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = EdgeH, end = EdgeH, bottom = EdgeBottom)) {
+      val nameLight by animateFloatAsState(if (isSeeking) 0f else 1f, tween(160), label = "name")
+      Column(Modifier.graphicsLayer { alpha = nameLight }) {
+        if (state.about.isNotEmpty()) Text(state.about, style = Type.Button, color = Color.White.copy(alpha = 0.86f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(state.name, Modifier.padding(top = 2.dp), style = Type.fitting(state.name, if (layout.isTv) Type.Page else Type.Title), maxLines = 1, overflow = TextOverflow.Ellipsis)
+      }
+      TimeBar(position, duration, { player.seekTo(it) }, onSkip, state::stay, { isSeeking = it }, Modifier.padding(top = 10.dp))
+      Row(Modifier.fillMaxWidth().padding(top = 2.dp), Arrangement.SpaceBetween) {
+        val style = Type.Meta.copy(fontFeatureSettings = "tnum")
+        Text(formatTime(position), style = style)
+        if (duration > 0) Text("-${formatTime((duration - position).coerceAtLeast(0))}", style = style)
+      }
+      Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(66.dp).keepsSideways()) {
+        // In the middle, unless the buttons on the right need that room.
+        val isTight = layout.width < 900.dp
+        Row(Modifier.align(if (isTight) Alignment.CenterStart else Alignment.Center), Arrangement.spacedBy(if (isTight) 8.dp else 12.dp), Alignment.CenterVertically) {
+          RoundButton(Icons.Previous, "Previous", { player.seekToPrevious(); state.stay() }, size = 52.dp)
+          RoundButton(Icons.Back10, "Back 10 seconds", { onSkip(-1, 0) }, size = 52.dp, iconSize = 26.dp)
+          RoundButton(if (isPlaying) Icons.Pause else Icons.Play, if (isPlaying) "Pause" else "Play", { if (isPlaying) player.pause() else player.play(); state.stay() }, Modifier.focusRequester(play), size = 64.dp, iconSize = 34.dp, isMain = true)
+          RoundButton(Icons.Forward10, "Forward 10 seconds", { onSkip(1, 0) }, size = 52.dp, iconSize = 26.dp)
+          if (hasNext) RoundButton(Icons.Next, "Next video", { player.seekToNextMediaItem(); state.stay() }, size = 52.dp)
+        }
+        Row(Modifier.align(Alignment.CenterEnd), Arrangement.spacedBy(8.dp)) {
+          val texts = tracks.choices(C.TRACK_TYPE_TEXT)
+          val sounds = tracks.choices(C.TRACK_TYPE_AUDIO)
+          @Composable
+          fun Opener(kind: PlayerMenu, icon: ImageVector, label: String, text: String) = PillWithIcon(
+            icon, text, "$label: $text", { menu = if (menu == kind) null else kind; last = kind },
+            Modifier.focusRequester(buttons.getValue(kind)).onGloballyPositioned { places[kind] = it.boundsInRoot() },
+          )
+          if (texts.isNotEmpty()) Opener(PlayerMenu.Subtitles, Icons.Subtitles, "Subtitles", texts.firstOrNull { it.isSelected }?.short ?: "Off")
+          if (sounds.size > 1) Opener(PlayerMenu.Sound, Icons.Sound, "Sound", sounds.firstOrNull { it.isSelected }?.short ?: "")
+          Opener(PlayerMenu.Speed, Icons.Speed, "Speed", speedName(player.playbackParameters.speed))
+        }
+      }
+    }
+    fun close() {
+      menu = null
+      state.stay()
+    }
+    val resources = LocalContext.current.resources
+    val names = remember(resources) { DefaultTrackNameProvider(resources) }
+    fun pick(change: TrackSelectionParameters.Builder.() -> Unit) {
+      player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().apply(change).build()
+      close()
+    }
+    fun choices(type: Int) = tracks.choices(type).map { track ->
+      Choice(names.getTrackName(track.group.getTrackFormat(track.index)), isChosen = track.isSelected) {
+        pick { setOverrideForType(TrackSelectionOverride(track.group.mediaTrackGroup, track.index)).setTrackTypeDisabled(type, false) }
+      }
+    }
+    Menu(
+      menu != null, places[menu ?: last] ?: Rect.Zero, title = when (menu ?: last) { PlayerMenu.Subtitles -> "Subtitles"; PlayerMenu.Sound -> "Sound"; PlayerMenu.Speed -> "Speed" },
+      choices = when (menu ?: last) {
+        PlayerMenu.Subtitles -> {
+          val texts = choices(C.TRACK_TYPE_TEXT)
+          // Off means off, except for the foreign parts of a film. This is also what TrackMemory understands by it.
+          listOf(Choice("Off", isChosen = texts.none { it.isChosen }) {
+            pick { clearOverridesOfType(C.TRACK_TYPE_TEXT).setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED.inv()).setPreferredTextLanguage(null).setPreferredTextRoleFlags(0) }
+          }) + texts
+        }
+        PlayerMenu.Sound -> choices(C.TRACK_TYPE_AUDIO)
+        PlayerMenu.Speed -> listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f).map { speed ->
+          Choice(speedName(speed), if (speed == 1f) "Normal" else "", player.playbackParameters.speed == speed) {
+            player.setPlaybackSpeed(speed)
+            close()
+          }
+        }
+      },
+      onClose = ::close, opener = buttons.getValue(last), width = 280.dp, panel = Panel.OverFilm,
+    )
+  }
+}
+
+private fun speedName(speed: Float) = "${if (speed % 1f == 0f) speed.toInt() else speed}×"
+
+private class Track(val group: Tracks.Group, val index: Int) {
+  val isSelected = group.isTrackSelected(index)
+  /** For a button, where there is little room. */
+  val short: String get() = group.getTrackFormat(index).language?.substringBefore('-')?.takeIf { it != C.LANGUAGE_UNDETERMINED }?.uppercase() ?: "On"
+}
+
+/** Without the ones this device cannot play. */
+private fun Tracks.choices(type: Int): List<Track> =
+  groups.filter { it.type == type }.flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { Track(group, it) } }
+
+@Composable
+private fun PillWithIcon(icon: ImageVector, text: String, label: String, onClick: () -> Unit, modifier: Modifier) {
+  Pressable(onClick, modifier.height(ButtonHeight), label = label) {
+    Row(Modifier.padding(horizontal = 13.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+      Icon(icon, null, Modifier.size(21.dp))
+      Text(text, style = Type.Meta, maxLines = 1)
+    }
+  }
+}
+
+/** Left and right move through the film; a finger can take hold of it anywhere. The time at that point shows above it. */
+@Composable
+private fun TimeBar(position: Long, duration: Long, onSeek: (Long) -> Unit, onSkip: (Int, Int) -> Unit, onStay: () -> Unit, onSeeking: (Boolean) -> Unit, modifier: Modifier) {
+  val events = remember { MutableInteractionSource() }
+  val isFocused by events.collectIsFocusedAsState()
+  /** Where the finger is, from 0 to 1. Below zero without one. */
+  var held by remember { mutableFloatStateOf(-1f) }
+  val isActive = isFocused || held >= 0f
+  LaunchedEffect(isActive) { onSeeking(isActive) }
+  val fraction = if (held >= 0f) held else if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+  val thickness by animateFloatAsState(if (isActive) 12f else 6f, settling(), label = "thickness")
+  val currentSeek by rememberUpdatedState(onSeek)
+  val currentStay by rememberUpdatedState(onStay)
+  Box(
+    modifier.fillMaxWidth().height(28.dp)
+      .semantics {
+        contentDescription = "Position in the video"
+        progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f)
+        setProgress { onSeek((it * duration).toLong()); true }
+      }
+      .onKeyEvent { event ->
+        val direction = when (event.key) { Key.DirectionLeft -> -1; Key.DirectionRight -> 1; else -> 0 }
+        if (direction != 0 && event.type == KeyEventType.KeyDown) onSkip(direction, event.nativeKeyEvent.repeatCount)
+        direction != 0
+      }
+      .focusable(interactionSource = events)
+      .pointerInput(duration) {
+        if (duration <= 0) return@pointerInput
+        detectTapGestures { currentSeek((it.x / size.width * duration).toLong()) }
+      }
+      .pointerInput(duration) {
+        if (duration <= 0) return@pointerInput
+        detectHorizontalDragGestures(
+          onDragStart = { held = (it.x / size.width).coerceIn(0f, 1f) },
+          onDragEnd = {
+            currentSeek((held * duration).toLong())
+            held = -1f
+          },
+          onDragCancel = { held = -1f },
+        ) { change, amount ->
+          change.consume()
+          currentStay()
+          held = (held + amount / size.width).coerceIn(0f, 1f)
+        }
+      }
+      .drawBehind {
+        val height = thickness.dp.toPx()
+        val top = (size.height - height) / 2
+        val round = CornerRadius(height / 2)
+        drawRoundRect(Color.White.copy(alpha = 0.34f), Offset(0f, top), Size(size.width, height), round)
+        drawRoundRect(Color.White, Offset(0f, top), Size((size.width * fraction).coerceAtLeast(height), height), round)
+      }
+  ) {
+    AnimatedVisibility(
+      isActive && duration > 0,
+      Modifier.layout { measurable, constraints ->
+        val bubble = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxHeight = 200))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+          bubble.place((constraints.maxWidth * fraction - bubble.width / 2f).toInt().coerceIn(0, (constraints.maxWidth - bubble.width).coerceAtLeast(0)), -bubble.height - 6.dp.roundToPx())
+        }
+      },
+      enter = scaleIn(settling(), 0.7f) + fadeIn(tween(120)), exit = scaleOut(settling(), 0.7f) + fadeOut(tween(120)),
+    ) {
+      Text(
+        formatTime((fraction * duration).toLong()),
+        Modifier.background(Color.White, CircleShape).padding(horizontal = 16.dp, vertical = 7.dp),
+        style = Type.Row.copy(fontFeatureSettings = "tnum"), color = Night,
+      )
+    }
+  }
+}
+
+/** Says what plays next, counts down to it, and lets the viewer decide sooner. */
+@Composable
+private fun NextUp(next: Upcoming, secondsLeft: Int) {
+  val first = remember { FocusRequester() }
+  FocusFirst(first)
+  Box(Modifier.fillMaxSize().padding(start = EdgeH, end = EdgeH, bottom = EdgeBottom + 20.dp)) {
+    Column(Modifier.align(Alignment.BottomStart).widthIn(max = 500.dp)) {
+      Text("${next.kind} in $secondsLeft", style = Type.Row.copy(fontFeatureSettings = "tnum"))
+      Text(next.name, Modifier.padding(top = 4.dp), style = Type.fitting(next.name, if (LocalLayout.current.isLow) Type.Page else Type.Hero), maxLines = 2, overflow = TextOverflow.Ellipsis)
+      if (next.about.isNotEmpty()) Text(next.about, Modifier.padding(top = 8.dp), style = Type.Lead, color = Color.White.copy(alpha = 0.92f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Row(Modifier.padding(top = 26.dp), Arrangement.spacedBy(18.dp)) {
+        Pressable(next.onPlay, Modifier.height(56.dp).focusRequester(first), isMain = true) {
+          Row(Modifier.padding(start = 12.dp, end = 26.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Box(contentAlignment = Alignment.Center) {
+              Countdown(1f - (secondsLeft - 1f) / next.seconds)
+              Icon(Icons.Play, null, Modifier.size(20.dp))
+            }
+            Text("Play now", style = Type.Row)
+          }
+        }
+        PillButton("Stop here", next.onStop, height = 56.dp)
+      }
+    }
+  }
+}
+
+/** A ring that closes as the time runs out. */
+@Composable
+private fun Countdown(done: Float) {
+  val ink = LocalContentColor.current
+  val shown by animateFloatAsState(done, tween(1_000, easing = LinearEasing), label = "ring")
+  Canvas(Modifier.size(36.dp)) {
+    val line = Stroke(3.dp.toPx(), cap = StrokeCap.Round)
+    val inset = Offset(2.dp.toPx(), 2.dp.toPx())
+    val ring = Size(size.width - 4.dp.toPx(), size.height - 4.dp.toPx())
+    drawArc(ink.copy(alpha = 0.22f), 0f, 360f, false, inset, ring, style = line)
+    drawArc(ink, -90f, 360f * shown, false, inset, ring, style = line)
+  }
+}

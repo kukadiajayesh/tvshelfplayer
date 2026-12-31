@@ -13,7 +13,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -30,8 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.LocalContentColor
-import androidx.tv.material3.MaterialTheme
 import com.tv.shelf.player.data.AllInOne
 import com.tv.shelf.player.data.PcConfig
 import com.tv.shelf.player.data.Series
@@ -41,13 +38,19 @@ import com.tv.shelf.player.movies.Films
 import com.tv.shelf.player.movies.infoKey
 import com.tv.shelf.player.player.OtherPlayer
 import com.tv.shelf.player.player.PlayerActivity
+import com.tv.shelf.player.ui.APP_NAME
+import com.tv.shelf.player.ui.Ambience
 import com.tv.shelf.player.ui.ConnectionScreen
 import com.tv.shelf.player.ui.DriveScreen
 import com.tv.shelf.player.ui.FolderScreen
 import com.tv.shelf.player.ui.FilmScreen
+import com.tv.shelf.player.ui.HomeActions
 import com.tv.shelf.player.ui.HomeScreen
+import com.tv.shelf.player.ui.LocalAmbience
+import com.tv.shelf.player.ui.LocalBack
 import com.tv.shelf.player.ui.LocalLayout
 import com.tv.shelf.player.ui.LocalMovies
+import com.tv.shelf.player.ui.PlayActions
 import com.tv.shelf.player.ui.PlayersScreen
 import com.tv.shelf.player.ui.SearchScreen
 import com.tv.shelf.player.ui.SeriesScreen
@@ -65,11 +68,8 @@ class MainActivity : ComponentActivity() {
     if (!isTv) enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
     setContent {
       TvShelfPlayerTheme {
-        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-          CompositionLocalProvider(LocalLayout provides currentLayout(isTv)) {
-            // A TV has no bars or cutouts, and its own margins.
-            Box(if (isTv) Modifier.fillMaxSize() else Modifier.fillMaxSize().safeDrawingPadding()) { Screens() }
-          }
+        CompositionLocalProvider(LocalLayout provides currentLayout(isTv), LocalAmbience provides remember { Ambience() }) {
+          Box(Modifier.fillMaxSize()) { Screens() }
         }
       }
     }
@@ -128,22 +128,28 @@ private fun Screens() {
   }
   val movies by context.app.movies.all.collectAsStateWithLifecycle()
   val launcher = rememberLauncherForActivityResult(StartActivityForResult()) { otherPlayers.closed(it, context.app.progress) }
-  fun playWith(player: OtherPlayer?, video: Video) {
+  fun playWith(player: OtherPlayer?, video: Video, fromStart: Boolean = false) {
     val copy = all.playable(video)
     val other = if (copy.id == video.id) all.copyOf(video) else video
     other?.let { context.app.progress.carryOver(it.id, copy.id) }
     if (player != null) try {
       val title = movies[copy.infoKey]?.displayTitle ?: copy.title.name
-      val resumeAt = context.app.progress[copy.id]?.takeIf { it.isResumable }?.positionMs
+      val resumeAt = context.app.progress[copy.id]?.takeIf { it.isResumable && !fromStart }?.positionMs
       return launcher.launch(otherPlayers.open(player, copy, title, resumeAt))
     } catch (_: ActivityNotFoundException) {
       // Removed just now, or not as open to others as it says.
     } catch (_: SecurityException) {
     }
     otherPlayers.stop()
-    context.startActivity(PlayerActivity.intent(context, copy))
+    context.startActivity(PlayerActivity.intent(context, copy, fromStart))
   }
   fun play(video: Video) = playWith(usualPlayer, video)
+  val playing = PlayActions(
+    players, usualPlayer,
+    onPlay = { video, fromStart -> playWith(usualPlayer, video, fromStart) },
+    onPlayIn = { player, video -> playWith(player, video) },
+    onPlayWith = { open(PLAY_WITH + it.id) },
+  )
   val films = remember(all, movies) { Films(all, movies) }
   fun openFilm(video: Video) = if (all.isFilm(video)) open(FILM + video.id) else play(video)
   BackHandler(enabled = stack.isNotEmpty()) { back() }
@@ -157,30 +163,29 @@ private fun Screens() {
       value = true
     }
   }
-  if (isReady) CompositionLocalProvider(LocalMovies provides movies) { saved.SaveableStateProvider(screen) {
+  if (isReady) CompositionLocalProvider(LocalMovies provides movies, LocalBack provides ::back) { saved.SaveableStateProvider(screen) {
     when (screen) {
       HOME -> HomeScreen(
-        state = state,
-        all = all,
-        films = films,
-        progress = progress,
-        onFolder = { open(it.id) },
-        onSeries = { open(it.id) },
-        onVideo = ::play,
-        onFilm = ::openFilm,
-        onSearch = { open(SEARCH) },
-        onRefresh = {
-          library.refresh()
-          context.app.drive.refresh()
-        },
-        onSettings = { open(SETTINGS) },
-        onAddPc = { open(NEW_PC) },
-        onDrive = { open(DRIVE) },
+        state, all, films, progress,
+        HomeActions(
+          onFolder = { open(it.id) },
+          onSeries = { open(it.id) },
+          onVideo = ::play,
+          onFilm = ::openFilm,
+          onSearch = { open(SEARCH) },
+          onRefresh = {
+            library.refresh()
+            context.app.drive.refresh()
+          },
+          onSettings = { open(SETTINGS) },
+          onAddPc = { open(NEW_PC) },
+          onDrive = { open(DRIVE) },
+        ),
       )
       SEARCH -> SearchScreen(state, all, films, progress, onSeries = { open(it.id) }, onFolder = { open(it.id) }, onVideo = ::openFilm)
       SETTINGS -> {
         val drive by context.app.drive.state.collectAsStateWithLifecycle()
-        SettingsScreen(state, drive, onPc = { open(PC + it.id) }, onAdd = { open(NEW_PC) }, onDrive = { open(DRIVE) }, player = usualPlayer?.label ?: "TvShelfPlayer", onPlayer = { open(PLAYER) })
+        SettingsScreen(state, drive, onPc = { open(PC + it.id) }, onAdd = { open(NEW_PC) }, onDrive = { open(DRIVE) }, player = usualPlayer?.label ?: APP_NAME, onPlayer = { open(PLAYER) })
       }
       NEW_PC -> ConnectionScreen(PcConfig(), { library.connect(it, isNew = true) }, onRemove = null, onDone = ::back)
       DRIVE -> DriveScreen(context.app.drive, onDone = ::back)
@@ -202,7 +207,7 @@ private fun Screens() {
       } else if (screen.startsWith(FILM)) {
         val film = remember(all, screen) { (all.videos + state.videos).firstOrNull { FILM + it.id == screen } }
         val info = film?.let { movies[it.infoKey] }
-        if (film != null) FilmScreen(film, info, all, films, progress, onVideo = ::play, onPlayWith = { copy: Video -> open(PLAY_WITH + copy.id) }.takeIf { players.isNotEmpty() })
+        if (film != null) FilmScreen(film, info, all, films, progress, playing)
         else if (!state.isScanning && !state.isDriveLoading) LaunchedEffect(Unit) { back() }
       } else if (screen.startsWith(PLAY_WITH)) {
         val video = remember(all, screen) { (all.videos + state.videos).firstOrNull { PLAY_WITH + it.id == screen } }
@@ -214,7 +219,7 @@ private fun Screens() {
       } else {
         val folder = remember(state.drives, screen) { state.folder(screen) }
         if (folder != null) {
-          FolderScreen(folder, all, progress, onFolder = { open(it.id) }, onVideo = ::openFilm)
+          FolderScreen(folder, all, progress, onVideo = ::openFilm)
         } else if (!(if (screen.startsWith(DriveTree.SHARE)) state.isDriveLoading else state.isScanning)) {
           // Deleted since it was opened.
           LaunchedEffect(Unit) { back() }
