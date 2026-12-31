@@ -44,6 +44,15 @@ class FilmsTest {
     assertEquals(4, films.oneEach(lessons.videos + demons).size)
   }
 
+  @Test fun showsANewSeriesAsAWhole() {
+    val files = listOf("Old.Film.2001.mkv", "Some.Show.S01E01.mkv", "Some.Show.S01E02.mkv", "Rogue.One.2016.2160p.mkv", "Some.Show.S01E03.mkv", "Rogue.One.2016.1080p.mkv")
+      .mapIndexed { day, name -> video(name).copy(modifiedMillis = day.toLong()) }
+    val all = AllInOne(LibraryState(listOf(PcConfig("pc")), listOf(Drive("H", Folder("H", "Downloads", "Downloads", emptyList(), files)))))
+    // Where its newest episode would be, and once only.
+    assertEquals(listOf(files[5], all.series.single(), files[0]), Films(all, emptyMap()).newest(15))
+    assertEquals(2, Films(all, emptyMap()).newest(2).size)
+  }
+
   @Test fun keepsTrailersAndHalvesApart() {
     val names = listOf(
       "Dune.2021.2160p.mkv", "Dune.2021.1080p.x265.mkv", "Dune.2021.Trailer.1080p.mkv",

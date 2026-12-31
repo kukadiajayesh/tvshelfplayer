@@ -33,6 +33,8 @@ data class Layout(
   val isTv: Boolean, val width: Dp, val height: Dp,
   /** What system bars and cutouts take. Pictures go under them, everything else stays clear. */
   val safeTop: Dp = 0.dp, val safeBottom: Dp = 0.dp, val safeSide: Dp = 0.dp,
+  /** On the right alone. [safeSide] is the larger of both sides, so that the middle stays in the middle. */
+  val safeRight: Dp = safeSide,
 ) {
   /** Too narrow for two things side by side, like a phone held upright. */
   val isNarrow get() = !isTv && width < 600.dp
@@ -40,6 +42,8 @@ data class Layout(
   val isLow get() = !isTv && height < 480.dp
   /** TVs may crop the outer edge of the picture, so nothing important goes there. */
   val edgeH get() = (if (isTv) 48.dp else if (isNarrow) 20.dp else 28.dp) + safeSide
+  /** For what stands alone in a corner on the right: a cutout on the left is no reason to keep away from there. */
+  val edgeRight get() = edgeH - safeSide + safeRight
   val edgeTop get() = (if (isTv) 27.dp else 14.dp) + safeTop
   val edgeBottom get() = (if (isTv) 27.dp else 20.dp) + safeBottom
   val gap get() = if (isNarrow) 14.dp else 22.dp
@@ -55,8 +59,9 @@ fun currentLayout(isTv: Boolean): Layout {
   // A TV has no bars or cutouts, and its own margins.
   if (isTv) return Layout(true, screen.screenWidthDp.dp, screen.screenHeightDp.dp)
   val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
-  val side = maxOf(safe.calculateLeftPadding(LayoutDirection.Ltr), safe.calculateRightPadding(LayoutDirection.Ltr))
-  return Layout(false, screen.screenWidthDp.dp, screen.screenHeightDp.dp, safe.calculateTopPadding(), safe.calculateBottomPadding(), side)
+  val right = safe.calculateRightPadding(LayoutDirection.Ltr)
+  val side = maxOf(safe.calculateLeftPadding(LayoutDirection.Ltr), right)
+  return Layout(false, screen.screenWidthDp.dp, screen.screenHeightDp.dp, safe.calculateTopPadding(), safe.calculateBottomPadding(), side, right)
 }
 
 val EdgeH: Dp @Composable get() = LocalLayout.current.edgeH

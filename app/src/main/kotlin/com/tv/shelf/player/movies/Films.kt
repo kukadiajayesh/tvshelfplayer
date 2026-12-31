@@ -2,6 +2,7 @@ package com.tv.shelf.player.movies
 
 import com.tv.shelf.player.data.AllInOne
 import com.tv.shelf.player.data.Progress
+import com.tv.shelf.player.data.Series
 import com.tv.shelf.player.data.Video
 
 /** Brings the copies of a film together: the same film in several qualities, on several drives or PCs. */
@@ -42,6 +43,11 @@ class Films(private val all: AllInOne, private val movies: Map<String, MovieInfo
 
   /** [videos] with one entry for each film, where its first copy was. */
   fun oneEach(videos: List<Video>): List<Video> = videos.distinctBy(::key)
+
+  /** The [count] newest things: each film once, and a show as a whole, where its newest episode would be. */
+  fun newest(count: Int): List<Any> =
+    all.videos.sortedByDescending { it.modifiedMillis }.map { all.seriesWith(it) ?: it }
+      .distinctBy { if (it is Series) it.id else key(it as Video) }.take(count)
 
   private companion object {
     val year = Regex("""(?:19|20)\d{2}""")

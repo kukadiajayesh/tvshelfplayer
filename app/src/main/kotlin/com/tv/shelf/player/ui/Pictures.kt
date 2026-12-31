@@ -85,7 +85,7 @@ class Ambience {
 
 val LocalAmbience = compositionLocalOf { Ambience() }
 
-private val vivid = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.3f) })
+internal val vivid = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.3f) })
 
 /** [picture] far out of focus and darkened, so that anything can be read on it. Costs next to nothing, so also slow TVs have it. */
 @Composable

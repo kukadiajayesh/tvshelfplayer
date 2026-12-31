@@ -4,12 +4,21 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PixelCopy
+import android.view.ScaleGestureDetector
+import android.view.SurfaceView
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -19,6 +28,7 @@ import androidx.activity.addCallback
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -39,11 +49,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import com.tv.shelf.player.app
 import com.tv.shelf.player.data.AllInOne
+import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.data.episodeName
 import com.tv.shelf.player.data.isEpisode
-import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.data.isOnGoogleDrive
 import com.tv.shelf.player.gdrive.DriveTree
 import com.tv.shelf.player.gdrive.GoogleDrive
@@ -55,9 +66,11 @@ import com.tv.shelf.player.ui.currentLayout
 import com.tv.shelf.player.ui.formatTime
 import com.tv.shelf.player.ui.isTv
 import com.tv.shelf.player.ui.nameAndYear
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -75,6 +88,9 @@ class PlayerActivity : ComponentActivity() {
   private var currentId = ""
   private var saver: Job? = null
   private var messageTimer: Job? = null
+  private var watcher: Job? = null
+  private var skipTimer: Job? = null
+  private var lastSkipAt = 0L
   private var hasError = false
   /** Once, for the video the viewer asked to see from the start. */
   private var isFromStart = false
@@ -130,8 +146,11 @@ class PlayerActivity : ComponentActivity() {
 
   override fun onStop() {
     super.onStop()
+    over.skippingTo?.let { player?.seekTo(it) }
+    forgetSkip()
     saveProgress()
     saver?.cancel()
+    watcher?.cancel()
     session?.release()
     session = null
     over.player = null
@@ -141,10 +160,9 @@ class PlayerActivity : ComponentActivity() {
   }
 
   private fun startPlayer() {
-    val renderers = DefaultRenderersFactory(this)
-      // The TV's own decoders first, then FFmpeg for the audio formats it lacks (often DTS, AC3, TrueHD).
-      .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-      .setEnableDecoderFallback(true)
+    val renderers = SoundRenderers(this)
+    // The TV's own decoders first, then FFmpeg for the audio formats it lacks (often DTS, AC3, TrueHD).
+    renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON).setEnableDecoderFallback(true)
     val movieAudio = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
     val player = ExoPlayer.Builder(this, renderers)
       .setMediaSourceFactory(DefaultMediaSourceFactory(VideoDataSource.Factory(app.library::open, app.drive)))
@@ -172,6 +190,26 @@ class PlayerActivity : ComponentActivity() {
         delay(5_000)
         if (player.isPlaying) saveProgress()
       }
+    }
+    watcher = lifecycleScope.launch { watch(player, renderers) }
+  }
+
+  /** Gets a video going again that stands still for no good reason, see [StuckWatch]. */
+  private suspend fun watch(player: ExoPlayer, sound: SoundRenderers) {
+    val stuck = StuckWatch()
+    while (true) {
+      delay(1_000)
+      val shouldPlay = player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE && !hasError && countdown == null &&
+        over.skippingTo == null && (player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_READY)
+      val attempt = stuck.tick(shouldPlay, player.currentPosition, player.totalBufferedDuration)
+      if (attempt == 0) continue
+      Log.w("PlayerActivity", "Stuck at ${player.currentPosition}, attempt $attempt")
+      // Starting the TV's sound anew did not help, so do without its Dolby decoder.
+      if (attempt > 1) sound.isDecodingAll = true
+      // Keeps the place, but lets go of the decoders and the sound. The TV needs a moment to put its driver to rest.
+      player.stop()
+      delay(600)
+      player.prepare()
     }
   }
 
@@ -212,7 +250,10 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
       // Going back into the video, with whatever button or app, is an answer to the countdown too.
-      if (reason == Player.DISCONTINUITY_REASON_SEEK) cancelCountdown()
+      if (reason != Player.DISCONTINUITY_REASON_SEEK) return
+      cancelCountdown()
+      // Wherever the player has gone now counts, not where skipping would have led.
+      forgetSkip()
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -369,12 +410,47 @@ class PlayerActivity : ComponentActivity() {
     })
   }
 
+  private var isPinching = false
+  private val pinch by lazy {
+    ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+      override fun onScale(detector: ScaleGestureDetector): Boolean {
+        over.size.zoomTo(over.size.zoom * detector.scaleFactor)
+        showMessage(over.size.name, 1_200)
+        return true
+      }
+    }).apply {
+      // Two taps skip.
+      isQuickScaleEnabled = false
+    }
+  }
+
+  /** Two fingers change the size of the film. From the second one on nothing else gets to see them. */
+  private fun pinched(event: MotionEvent): Boolean {
+    if (countdown != null) return false
+    pinch.onTouchEvent(event)
+    if (!isPinching && event.pointerCount > 1) {
+      isPinching = true
+      val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+      taps.onTouchEvent(cancel)
+      super.dispatchTouchEvent(cancel)
+      cancel.recycle()
+    }
+    if (!isPinching) return false
+    if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+      isPinching = false
+      over.size.snap()
+      showMessage(over.size.name, 1_200)
+    }
+    return true
+  }
+
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     val player = player ?: return super.dispatchTouchEvent(event)
     if (hasError) {
       if (event.actionMasked == MotionEvent.ACTION_UP) tryAgain(player)
       return true
     }
+    if (pinched(event)) return true
     taps.onTouchEvent(event)
     if (over.isOpen) over.stay()
     if (isSkipTap) {
@@ -386,6 +462,7 @@ class PlayerActivity : ComponentActivity() {
   }
 
   private fun countDownToNext(player: ExoPlayer) {
+    forgetSkip()
     nextIndex = player.nextMediaItemIndex
     val next = queue.getOrNull(nextIndex) ?: return
     hideMessage()
@@ -440,10 +517,28 @@ class PlayerActivity : ComponentActivity() {
     if (duration == C.TIME_UNSET || !player.isCurrentMediaItemSeekable) return
     // Holding the button covers a whole film without taking minutes.
     val step = if (repeatCount > 10) SEEK_MS * 3 else SEEK_MS
-    val target = (player.currentPosition + direction * step).coerceIn(0, (duration - 1_000).coerceAtLeast(0))
-    player.seekTo(target)
+    val target = ((over.skippingTo ?: player.currentPosition) + direction * step).coerceIn(0, (duration - 1_000).coerceAtLeast(0))
+    // One skip happens at once. Of several in a row only the last does: starting the sound anew for each of them
+    // is more than the Dolby driver of some TVs can take.
+    val now = SystemClock.elapsedRealtime()
+    val isFirst = over.skippingTo == null && now - lastSkipAt > SKIPS_APART_MS
+    lastSkipAt = now
+    skipTimer?.cancel()
+    if (isFirst) player.seekTo(target) else {
+      over.skippingTo = target
+      skipTimer = lifecycleScope.launch {
+        delay(SKIP_WAIT_MS)
+        player.seekTo(target)
+        forgetSkip()
+      }
+    }
     // The controls show the time themselves.
     if (over.isOpen) over.stay() else showMessage("${formatTime(target)} / ${formatTime(duration)}", 1_200)
+  }
+
+  private fun forgetSkip() {
+    skipTimer?.cancel()
+    over.skippingTo = null
   }
 
   private fun showMessage(text: String, durationMs: Long?) {
@@ -469,6 +564,14 @@ class PlayerActivity : ComponentActivity() {
       // It shrinks towards the corner, see moveAside.
       pivotX = 0f
       pivotY = 0f
+      // Zoomed in, the film goes beyond its frame, over the black bars. The subtitles in there stay as they are.
+      clipChildren = false
+      (videoSurfaceView?.parent as? ViewGroup)?.run {
+        clipChildren = false
+        addOnLayoutChangeListener { frame, _, _, _, _, _, _, _, _ ->
+          if (frame.width > 0 && frame.height > 0) over.size.full = maxOf(root.width / frame.width.toFloat(), root.height / frame.height.toFloat()).coerceAtLeast(1f)
+        }
+      }
     }
     fun layer(content: @Composable () -> Unit) = ComposeView(this).apply {
       setContent {
@@ -480,9 +583,45 @@ class PlayerActivity : ComponentActivity() {
       val full = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
       addView(layer { BehindFilm(over) }, full)
       addView(playerView, full)
-      addView(layer { OverFilmScreen(over, onSkip = { direction, repeatCount -> player?.let { skip(it, direction, repeatCount) } }, onAside = ::moveAside) }, full)
+      addView(layer { OverFilmScreen(over, onSkip = { direction, repeatCount -> player?.let { skip(it, direction, repeatCount) } }, onAside = ::moveAside, onSubtitles = ::liftSubtitles, onZoom = ::zoomFilm, still = ::filmShot) }, full)
     }
     setContentView(root)
+  }
+
+  /** Moves the subtitles out of the way of the controls: 0 is where they belong, 1 is just above [controlsTop]. */
+  private fun liftSubtitles(lift: Float, controlsTop: Float) {
+    val view = playerView.subtitleView ?: return
+    val normal = SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION
+    if (view.height == 0 || lift == 0f) return view.setBottomPaddingFraction(normal)
+    // They are measured from the bottom of the film, which may have black bars below it.
+    val bottom = IntArray(2).also(view::getLocationInWindow)[1] - IntArray(2).also(root::getLocationInWindow)[1] + view.height
+    val above = ((bottom - controlsTop) / view.height + 0.02f).coerceIn(normal, 0.8f)
+    view.setBottomPaddingFraction(normal + (above - normal) * lift)
+  }
+
+  private fun zoomFilm(zoom: Float) {
+    val film = playerView.videoSurfaceView ?: return
+    film.scaleX = zoom
+    film.scaleY = zoom
+  }
+
+  private suspend fun filmShot(): FilmShot? {
+    val view = playerView.videoSurfaceView as? SurfaceView ?: return null
+    if (!view.holder.surface.isValid || view.width == 0) return null
+    val picture = Bitmap.createBitmap(64, 36, Bitmap.Config.ARGB_8888)
+    val isTaken = suspendCancellableCoroutine { result ->
+      try {
+        PixelCopy.request(view, picture, { if (result.isActive) result.resume(it == PixelCopy.SUCCESS) }, Handler(Looper.getMainLooper()))
+      } catch (_: IllegalArgumentException) {
+        // The surface went away just now.
+        result.resume(false)
+      }
+    }
+    if (!isTaken) return null
+    val at = IntArray(2).also(view::getLocationInWindow)
+    val from = IntArray(2).also(root::getLocationInWindow)
+    val (x, y) = (at[0] - from[0]).toFloat() to (at[1] - from[1]).toFloat()
+    return FilmShot(picture, Rect(x, y, x + view.width * view.scaleX, y + view.height * view.scaleY))
   }
 
   /** Makes the film step aside for what comes next: 0 fills the screen, 1 is small in the upper right corner. */
@@ -499,6 +638,8 @@ class PlayerActivity : ComponentActivity() {
     private const val EXTRA_VIDEO = "video"
     private const val EXTRA_FROM_START = "from-start"
     private const val SEEK_MS = 10_000L
+    private const val SKIPS_APART_MS = 1_000L
+    private const val SKIP_WAIT_MS = 350L
     private const val RESUME_MESSAGE_MS = 5_000L
     private const val NEXT_SECONDS = 10
 
