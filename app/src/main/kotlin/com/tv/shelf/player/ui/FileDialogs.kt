@@ -1,6 +1,7 @@
 package com.tv.shelf.player.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,7 +31,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -69,10 +72,13 @@ internal fun Question(icon: ImageVector, title: String, onClose: () -> Unit, isA
   }
 }
 
+/** Whoever comes from above gets to the button with [first], and not to whichever is below the middle of a wide field. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun Answers(content: @Composable () -> Unit) =
-  FlowRow(Modifier.padding(top = 24.dp), Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(12.dp)) { content() }
+internal fun Answers(first: FocusRequester? = null, content: @Composable () -> Unit) {
+  val enter = if (first == null) Modifier else Modifier.focusProperties { onEnter = { if (requestedFocusDirection == FocusDirection.Down) first.requestFocus() } }.focusGroup()
+  FlowRow(Modifier.padding(top = 24.dp).then(enter), Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(12.dp)) { content() }
+}
 
 @Composable
 internal fun Trouble(text: String?) {
@@ -93,7 +99,8 @@ fun NameQuestion(icon: ImageVector, title: String, start: String, action: String
       Row(Modifier.heightIn(min = 54.dp).fillMaxWidth().fieldFrame(isFocused, CircleShape, Ink.copy(alpha = 0.12f)).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) { text() }
     }
     Trouble(problem)
-    Answers {
+    val go = remember { FocusRequester() }
+    Answers(go) {
       PillButton(if (isBusy) "One moment…" else action, {
         if (!isBusy) {
           isBusy = true
@@ -104,7 +111,7 @@ fun NameQuestion(icon: ImageVector, title: String, start: String, action: String
             if (problem == null) onClose()
           }
         }
-      }, isMain = true)
+      }, Modifier.focusRequester(go), isMain = true)
       PillButton("Cancel", onClose)
     }
   }

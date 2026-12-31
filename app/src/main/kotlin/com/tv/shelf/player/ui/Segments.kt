@@ -23,7 +23,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -43,18 +45,20 @@ import androidx.tv.material3.Text
 fun Segments(names: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
   val places = remember { mutableStateMapOf<Int, Pair<Float, Float>>() }
   var hasFocus by remember { mutableStateOf(false) }
+  val current = remember { FocusRequester() }
   Box(modifier.height(44.dp).panel(Panel.Bar, CircleShape).padding(4.dp).clip(CircleShape).horizontalScroll(rememberScrollState())) {
     places[selected]?.let { (left, width) -> Marker(left, width, hasFocus) }
     Row(
-      Modifier.fillMaxHeight().focusGroup().selectableGroup().onFocusChanged { hasFocus = it.hasFocus }
+      Modifier.fillMaxHeight().onFocusChanged { hasFocus = it.hasFocus }
+        // Coming back to the bar must not choose another one, so from outside it always leads to this one.
+        .focusProperties { onEnter = { current.requestFocus() } }.focusGroup().selectableGroup()
     ) {
       names.forEachIndexed { index, name ->
         val isSelected = index == selected
         Box(
           Modifier.fillMaxHeight()
             .onPlaced { places[index] = it.positionInParent().x to it.size.width.toFloat() }
-            // Coming back to the bar must not choose another one, so from outside only this one can be reached.
-            .focusProperties { canFocus = hasFocus || isSelected }
+            .then(if (isSelected) Modifier.focusRequester(current) else Modifier)
             .onFocusChanged { if (it.isFocused && !isSelected) onSelect(index) }
             .clickable(null, indication = null, role = Role.Tab) { onSelect(index) }
             .semantics { this.selected = isSelected }

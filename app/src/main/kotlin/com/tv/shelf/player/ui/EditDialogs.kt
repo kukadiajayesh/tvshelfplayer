@@ -93,8 +93,9 @@ fun ConvertQuestion(entry: Entry, onAgreed: (Edit.Convert) -> Unit, onClose: () 
     else if (edit.coding == Coding.H264) "H.264 plays on almost anything. A film can take as long as it is to watch, or longer." else "H.265 needs a third less room, but old devices can't play it. A film can take as long as it is to watch, or longer.") +
       " $LEFT_OUT" + if (facts.isHdr && facts.needsNewPicture(edit)) " HDR becomes a normal picture." else ""
   )
-  Answers {
-    PillButton("Convert", { onAgreed(edit) }, isMain = true)
+  val go = remember { FocusRequester() }
+  Answers(go) {
+    PillButton("Convert", { onAgreed(edit) }, Modifier.focusRequester(go), isMain = true)
     PillButton("Cancel", onClose)
   }
 }
@@ -121,7 +122,8 @@ fun SplitQuestion(entry: Entry, onAgreed: (Edit.Split) -> Unit, onClose: () -> U
   }
   Trouble(problem)
   Hint("Nothing is lost, because the picture stays as it is. For that a part may begin a few seconds earlier than you say. $LEFT_OUT")
-  Answers {
+  val go = remember { FocusRequester() }
+  Answers(go) {
     PillButton("Split", {
       try {
         require(facts.durationMs > 0) { "The length of this video is not known, so it can't be split." }
@@ -133,7 +135,7 @@ fun SplitQuestion(entry: Entry, onAgreed: (Edit.Split) -> Unit, onClose: () -> U
       } catch (e: IllegalArgumentException) {
         problem = e.message
       }
-    }, isMain = true)
+    }, Modifier.focusRequester(go), isMain = true)
     PillButton("Cancel", onClose)
   }
 }
@@ -161,8 +163,9 @@ fun CleanQuestion(entry: Entry, onAgreed: (Edit.Clean) -> Unit, onClose: () -> U
     (if (isPicture) "Takes out grain and flicker, as in films made in the dark. Fine detail gets a little softer, and it can take as long as the film is, or longer." else "Takes out steady hiss, hum and wind. The picture stays as it is, so this is quick.") + " $LEFT_OUT" +
       if (isPicture && facts.isHdr) " HDR becomes a normal picture." else ""
   )
-  Answers {
-    PillButton("Start", { onAgreed(Edit.Clean(isPicture, facts.sound != null && where != 0 || facts.video == null, listOf(0.35f, 0.65f, 1f)[strength])) }, isMain = true)
+  val go = remember { FocusRequester() }
+  Answers(go) {
+    PillButton("Start", { onAgreed(Edit.Clean(isPicture, facts.sound != null && where != 0 || facts.video == null, listOf(0.35f, 0.65f, 1f)[strength])) }, Modifier.focusRequester(go), isMain = true)
     PillButton("Cancel", onClose)
   }
 }

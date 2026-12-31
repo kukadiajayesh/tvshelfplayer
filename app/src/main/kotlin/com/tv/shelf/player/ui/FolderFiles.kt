@@ -486,7 +486,7 @@ fun FolderFilesScreen(folder: Entry, actions: FileActions) {
             Choice("Look again") { close(); tries++ },
           )
         },
-        onClose = close, opener = if (lastMenu.entry != null) target else more,
+        onClose = close, opener = if (lastMenu.entry != null) target else more, page = lastMenu.isEditing to lastMenu.isSorting,
       )
     }
   }

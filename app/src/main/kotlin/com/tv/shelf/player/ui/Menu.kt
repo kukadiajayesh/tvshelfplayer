@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -53,7 +54,11 @@ class Choice(val name: String, val note: String = "", val isChosen: Boolean = fa
  * It lies above the button, or below one in the upper half. The remote control stays in it until something is chosen or Back is pressed.
  */
 @Composable
-fun Menu(isOpen: Boolean, from: Rect, title: String?, choices: List<Choice>, onClose: () -> Unit, opener: FocusRequester, width: Dp = 300.dp, panel: Panel = Panel.Menu) {
+fun Menu(
+  isOpen: Boolean, from: Rect, title: String?, choices: List<Choice>, onClose: () -> Unit, opener: FocusRequester, width: Dp = 300.dp, panel: Panel = Panel.Menu,
+  /** Another one of these stands for other choices in the same menu. The selection then begins at the top again. */
+  page: Any? = null,
+) {
   BackHandler(isOpen, onClose)
   val isOpenNow by rememberUpdatedState(isOpen)
   val needsFocus = rememberNeedsFocus()
@@ -63,6 +68,8 @@ fun Menu(isOpen: Boolean, from: Rect, title: String?, choices: List<Choice>, onC
     if (wasOpen && !isOpen && needsFocus()) opener.requestFocus()
     wasOpen = isOpen
   }
+  /** The one it opened with. */
+  val firstPage = remember(isOpen) { page }
   val edge = 16.dp
   // A finger closes it by going anywhere else.
   if (isOpen) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onClose() } })
@@ -86,7 +93,11 @@ fun Menu(isOpen: Boolean, from: Rect, title: String?, choices: List<Choice>, onC
     AnimatedVisibility(isOpen, enter = scaleIn(settling(), 0.8f, origin) + fadeIn(tween(130)), exit = scaleOut(settling(), 0.8f, origin) + fadeOut(tween(150))) {
       val first = remember { FocusRequester() }
       val start = choices.indexOfFirst { it.isChosen }.coerceAtLeast(0)
-      FocusFirst(first)
+      LaunchedEffect(page) {
+        // The choices of the page before must be gone, or Android hands the selection on after this.
+        if (page != firstPage) withFrameNanos {}
+        if (needsFocus()) first.requestFocus()
+      }
       Column(
         Modifier.width(width).panel(panel, RoundedCornerShape(24.dp))
           .focusProperties { onExit = { if (isOpenNow) cancelFocusChange() } }.focusGroup()
