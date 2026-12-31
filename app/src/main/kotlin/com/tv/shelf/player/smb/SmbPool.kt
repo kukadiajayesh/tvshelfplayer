@@ -1,8 +1,5 @@
 package com.tv.shelf.player.smb
 
-import com.tv.shelf.player.data.PcConfig
-import com.tv.shelf.player.data.PcShare
-import com.tv.shelf.player.data.driveLetter
 import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.mserref.NtStatus
 import com.hierynomus.msfscc.FileAttributes
@@ -18,6 +15,9 @@ import com.hierynomus.smbj.share.File
 import com.rapid7.client.dcerpc.mssrvs.ServerService
 import com.rapid7.client.dcerpc.transport.SMBTransportFactories
 import com.rapid7.helper.smbj.io.SMB2Exception
+import com.tv.shelf.player.data.PcConfig
+import com.tv.shelf.player.data.PcShare
+import com.tv.shelf.player.data.driveLetter
 import java.io.Closeable
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -58,14 +58,21 @@ class SmbPool(private val config: PcConfig) : RemoteFiles, ErasableFiles, Closea
       .build()
   )
   private var session: Session? = null
+  private var isClosed = false
   private val shares = mutableMapOf<String, DiskShare>()
+
+  /** What [shareNames] found last. */
+  @Volatile private var known: List<String>? = null
+
+  /** Without asking the PC again, if it has answered before. */
+  fun knownShareNames() = known ?: shareNames()
 
   override fun shareNames(): List<String> {
     config.shareNames.takeIf { it.isNotEmpty() }?.let { return it }
     val shares = withReconnect {
       ServerService(SMBTransportFactories.SRVSVC.getTransport(session())).shares1
     }
-    return pickDriveShares(shares.filter { it.type and SHARE_KIND_MASK == SHARE_KIND_DISK }.map { it.netName.trimEnd('\u0000') })
+    return pickDriveShares(shares.filter { it.type and SHARE_KIND_MASK == SHARE_KIND_DISK }.map { it.netName.trimEnd('\u0000') }).also { known = it }
   }
 
   // Links can loop back to a parent folder; system entries are never the user's videos.
@@ -106,6 +113,8 @@ class SmbPool(private val config: PcConfig) : RemoteFiles, ErasableFiles, Closea
 
   @Synchronized
   private fun session(): Session {
+    // The PC was removed or changed while something still wanted to read from it.
+    if (isClosed) throw IOException("This connection is closed")
     session?.takeIf { it.connection.isConnected }?.let { return it }
     disconnect()
     // Accepts `address` or `address:port`.
@@ -165,6 +174,7 @@ class SmbPool(private val config: PcConfig) : RemoteFiles, ErasableFiles, Closea
   }
 
   override fun close() {
+    synchronized(this) { isClosed = true }
     disconnect()
     runCatching { client.close() }
   }

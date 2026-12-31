@@ -202,6 +202,7 @@ fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState, railW
     Tab("Series", null, section == "series", Icons.Series) { jump("series", series) }.takeIf { home.all.series.isNotEmpty() },
     Tab("Movies", null, section == "all", Icons.Film) { jump("all", movies) },
     Tab("Search", Icons.Search, false, Icons.Search, actions.onSearch),
+    Tab("Photos", Icons.Photos, false, Icons.Photos, actions.onPhotos),
     Tab("Torrent", Icons.Torrent, false, Icons.Torrent, actions.onTorrent),
     Tab("Settings", Icons.Settings, false, Icons.Settings, actions.onSettings),
   )

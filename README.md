@@ -18,6 +18,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 - **Deletes** videos and folders on a PC, after asking.
 - **Plays torrents** while they are still downloading, from a magnet link or a `.torrent` file, or keeps them on a list to watch later.
 - **Plays in other apps** such as VLC, if you prefer.
+- **Shows your photos** from the PCs as albums, with a slideshow.
 
 ### The player
 
@@ -39,7 +40,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 3. Turn on file sharing for your network, and keep the PC awake while you watch.
 4. Note the PC's IP address, such as `192.168.1.20`. Many TVs cannot look up a PC by its name.
 
-The app only looks in a folder called Downloads. Hidden folders and the rest of the drive are never read.
+For videos the app only looks in a folder called Downloads, and for photos also in Pictures, Photos and DCIM. Hidden folders and the rest of the drive are never read.
 
 ## Build and install
 
@@ -101,6 +102,7 @@ Kotlin and Jetpack Compose, with Media3 for playing, smbj for Windows file shari
 | `data` | The library, films and series, progress, settings |
 | `smb` | Reading and deleting files on a PC |
 | `gdrive` | Google Drive |
+| `photos` | The photo gallery |
 | `movies` | TMDB, Gemini and search |
 | `torrent` | Downloading and reading torrents |
 

@@ -88,7 +88,7 @@ fun VideoCard(video: Video, progress: Progress?, onClick: () -> Unit, modifier: 
   PictureCard(
     title ?: info?.displayTitle ?: video.title.name,
     note ?: progress?.status() ?: video.details,
-    video, info?.backdrop, onClick, modifier, progress, corner = corner, stars = info?.stars, onHold = onHold,
+    rememberPicture(video, info?.backdrop), onClick, modifier, progress, corner = corner, stars = info?.stars, onHold = onHold,
   )
 }
 
@@ -115,22 +115,21 @@ fun FolderCard(folder: Folder, onClick: () -> Unit, modifier: Modifier = Modifie
   val cover = remember(folder) { folder.allVideos().first() }
   // A folder with one film in it, in several copies or with extras, looks like that film.
   val film = remember(folder, movies) { folder.onlyFilm(movies) }
-  PictureCard(film?.displayTitle ?: folder.name, videoCount(folder.videoCount), cover, if (film != null) film.backdrop else movies[cover.infoKey]?.backdrop, onClick, modifier, icon = Icons.Folder, stars = film?.stars, onHold = onHold)
+  PictureCard(film?.displayTitle ?: folder.name, videoCount(folder.videoCount), rememberPicture(cover, if (film != null) film.backdrop else movies[cover.infoKey]?.backdrop), onClick, modifier, icon = Icons.Folder, stars = film?.stars, onHold = onHold)
 }
 
 @Composable
 fun SeriesCard(series: Series, onClick: () -> Unit, modifier: Modifier = Modifier) {
   val info = LocalMovies.current[series.infoKey]
-  PictureCard(info?.title ?: series.name, series.summary, series.episodes.first().video, info?.backdrop, onClick, modifier, stars = info?.stars, isStack = true)
+  PictureCard(info?.title ?: series.name, series.summary, rememberPicture(series.episodes.first().video, info?.backdrop), onClick, modifier, stars = info?.stars, isStack = true)
 }
 
 /** A picture that rises when it is selected, with its name below. */
 @Composable
-private fun PictureCard(
+internal fun PictureCard(
   title: String,
   note: String,
-  video: Video,
-  backdrop: String?,
+  picture: Bitmap?,
   onClick: () -> Unit,
   modifier: Modifier,
   progress: Progress? = null,
@@ -141,6 +140,9 @@ private fun PictureCard(
   isStack: Boolean = false,
   /** For OK or a finger held down. */
   onHold: (() -> Unit)? = null,
+  aspect: Float = 16f / 9,
+  /** Without it a screen reader still says [title] and [note]. */
+  hasText: Boolean = true,
 ) {
   val events = remember { MutableInteractionSource() }
   val isFocused by events.collectIsFocusedAsState()
@@ -151,14 +153,13 @@ private fun PictureCard(
   val scale = animateFloatAsState(if (isPressed) 0.97f else if (isFocused) (if (isMaterial) 1.06f else 1.12f) else 1f, if (isPressed) tween(90) else settling(), label = "scale")
   val light = animateFloatAsState(if (isFocused) 1f else 0f, tween(200), label = "light")
   val shape = RoundedCornerShape(if (isMaterial) 18.dp else corner)
-  val picture = rememberPicture(video, backdrop)
   // Only for the one that is selected.
   val soft by produceState<Bitmap?>(null, picture, isFocused) {
     if (isFocused && picture != null && !isMaterial) value = withContext(Dispatchers.Default) { soften(picture) }
   }
   Column(modifier.zIndex(if (isFocused) 1f else 0f)) {
     Box(
-      Modifier.fillMaxWidth().aspectRatio(16f / 9)
+      Modifier.fillMaxWidth().aspectRatio(aspect)
         .graphicsLayer {
           scaleX = scale.value
           scaleY = scale.value
@@ -194,7 +195,7 @@ private fun PictureCard(
         if (progress != null && progress.isResumable) ProgressLine(progress.fraction, Modifier.align(Alignment.BottomCenter))
       }
     }
-    Column(Modifier.padding(top = 14.dp).clearAndSetSemantics {}) {
+    if (hasText) Column(Modifier.padding(top = 14.dp).clearAndSetSemantics {}) {
       // What does not fit passes by, but only where the viewer is.
       Text(title, if (isFocused) Modifier.basicMarquee() else Modifier, style = Type.Card, color = if (isFocused) Ink else Ink.copy(alpha = 0.84f), maxLines = 1, overflow = TextOverflow.Ellipsis)
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {

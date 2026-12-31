@@ -100,6 +100,7 @@ fun NarrowHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
             if (news.isBusy) Waiting(dot = 6.dp) else RoundButton(Icons.Refresh, "Look for new videos", actions.onRefresh, size = 44.dp)
           }
           Row(Modifier.padding(start = EdgeH, end = EdgeH, top = 12.dp), Arrangement.spacedBy(10.dp)) {
+            PillButton("Photos", actions.onPhotos, icon = Icons.Photos, height = 44.dp)
             PillButton("Torrent", actions.onTorrent, icon = Icons.Torrent, height = 44.dp)
           }
         }

@@ -10,6 +10,7 @@ import com.tv.shelf.player.smb.Eraser
 import com.tv.shelf.player.smb.FilesOfPc
 import com.tv.shelf.player.smb.NotDeletable
 import com.tv.shelf.player.smb.PartlyDeleted
+import com.tv.shelf.player.smb.RemoteFiles
 import com.tv.shelf.player.smb.SmbPool
 import com.tv.shelf.player.smb.apiStatus
 import com.tv.shelf.player.smb.asIOException
@@ -87,6 +88,18 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
     val pool = pools[PcShare.pcId(share)] ?: throw IOException("This PC was removed")
     return pool.open(PcShare.name(share), path)
   }
+
+  /** Every PC with a way to look through all of it. Unless [isFresh], with the drives it had last time. */
+  fun sources(isFresh: Boolean): List<Pair<PcConfig, RemoteFiles>> = mutableState.value.pcs.mapNotNull { pc ->
+    val pool = pools[pc.id] ?: return@mapNotNull null
+    val files = FilesOfPc(pc.id, pool)
+    pc to object : RemoteFiles by files {
+      override fun shareNames() = (if (isFresh) pool.shareNames() else pool.knownShareNames()).map { PcShare.of(pc.id, it) }
+    }
+  }
+  fun pcOf(share: String) = PcShare.pcId(share)
+  /** Whether the PC did answer, only not as hoped. */
+  fun isRefusal(e: IOException) = e.apiStatus() != null
 
   /** The torrent files right in the Downloads folders of the PCs, the newest first. */
   suspend fun torrentFiles(): FoundTorrents = coroutineScope {

@@ -21,6 +21,7 @@ import com.tv.shelf.player.movies.MovieInfoRepository
 import com.tv.shelf.player.movies.Subjects
 import com.tv.shelf.player.movies.TitleStore
 import com.tv.shelf.player.movies.Tmdb
+import com.tv.shelf.player.photos.Gallery
 import com.tv.shelf.player.player.OtherPlayers
 import com.tv.shelf.player.torrent.Torrents
 import com.tv.shelf.player.torrent.WatchLater
@@ -58,6 +59,7 @@ class TvShelfPlayerApp : Application() {
   val thumbnails by lazy { ThumbnailLoader(cacheDir.resolve("stills"), drive) { share, path -> library.open(share, path) } }
 
   val look by lazy { LookChoice(getSharedPreferences("looks", MODE_PRIVATE)) }
+  val gallery by lazy { Gallery(library, scope, cacheDir.resolve("photos")) }
   val watchLater by lazy { WatchLater(this, scope) }
   val torrents by lazy { Torrents(this, scope, watchLater) }
   /** How many of the app's screens are in front: Home, the player, or both for a moment. */

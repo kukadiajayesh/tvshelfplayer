@@ -44,12 +44,14 @@ import com.tv.shelf.player.player.PlayerActivity
 import com.tv.shelf.player.torrent.TorrentSource
 import com.tv.shelf.player.torrent.readUpTo
 import com.tv.shelf.player.ui.APP_NAME
+import com.tv.shelf.player.ui.AlbumScreen
 import com.tv.shelf.player.ui.Ambience
 import com.tv.shelf.player.ui.ConnectionScreen
 import com.tv.shelf.player.ui.DeleteDialog
 import com.tv.shelf.player.ui.DriveScreen
 import com.tv.shelf.player.ui.FilmScreen
 import com.tv.shelf.player.ui.FolderScreen
+import com.tv.shelf.player.ui.GalleryScreen
 import com.tv.shelf.player.ui.HomeActions
 import com.tv.shelf.player.ui.HomeScreen
 import com.tv.shelf.player.ui.LocalAmbience
@@ -140,6 +142,9 @@ private const val PC = "pc-settings:"
 private const val DRIVE = "drive"
 private const val PLAYER = "player"
 private const val TORRENT = "torrent"
+private const val GALLERY = "gallery"
+/** Followed by the id of an album. */
+private const val ALBUM = "album:"
 /** Followed by the id of the video to play. */
 private const val PLAY_WITH = "play-with:"
 /** Followed by a video id. No folder id starts like this: a share name cannot contain a colon. */
@@ -230,6 +235,7 @@ private fun Screens() {
           onAddPc = { open(NEW_PC) },
           onDrive = { open(DRIVE) },
           onTorrent = { open(TORRENT) },
+          onPhotos = { open(GALLERY) },
         ),
       )
       SEARCH -> SearchScreen(state, all, films, progress, onSeries = { open(it.id) }, onFolder = { open(it.id) }, onVideo = ::openFilm)
@@ -238,6 +244,7 @@ private fun Screens() {
         SettingsScreen(state, drive, onPc = { open(PC + it.id) }, onAdd = { open(NEW_PC) }, onDrive = { open(DRIVE) }, player = usualPlayer?.label ?: APP_NAME, onPlayer = { open(PLAYER) })
       }
       NEW_PC -> ConnectionScreen(PcConfig(), { library.connect(it, isNew = true) }, onRemove = null, onDone = ::back)
+      GALLERY -> GalleryScreen { open(ALBUM + it.id) }
       TORRENT -> TorrentScreen(progress) { context.startActivity(PlayerActivity.intent(context, it)) }
       DRIVE -> DriveScreen(context.app.drive, onDone = ::back)
       PLAYER -> PlayersScreen("Video player", "Movies, episodes and clips open in the one you choose.", players, usualPlayer) {
@@ -250,6 +257,12 @@ private fun Screens() {
         if (series != null) SeriesScreen(series, all, progress, onVideo = ::play)
         // Nothing left of it since it was opened.
         else if (!state.isScanning && !state.isDriveLoading) LaunchedEffect(Unit) { back() }
+      } else if (screen.startsWith(ALBUM)) {
+        val gallery by context.app.gallery.state.collectAsStateWithLifecycle()
+        val album = remember(gallery.albums, screen) { gallery.albums.firstOrNull { ALBUM + it.id == screen } }
+        if (album != null) AlbumScreen(album)
+        // Also after Android has restarted the app: albums are not kept.
+        else if (!gallery.isLooking) LaunchedEffect(Unit) { back() }
       } else if (screen.startsWith(PC)) {
         // As it was when the screen opened: removing it must not close the screen before that is finished.
         val pc = remember { state.pcs.firstOrNull { PC + it.id == screen } }
