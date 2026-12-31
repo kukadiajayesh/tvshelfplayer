@@ -154,6 +154,8 @@ class OverFilm {
   var skippingTo by mutableStateOf<Long?>(null)
   val size = FilmSize()
   var decoding by mutableStateOf(Decoding.Automatic)
+  /** Then there is nothing to see but the controls, so they stay. */
+  var isSound = false
   val decoders = DecodersInUse()
   /** Where on the screen the controls begin, in pixels from the top. */
   internal var controlsTop by mutableFloatStateOf(0f)
@@ -313,7 +315,7 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
   val places = remember { mutableStateMapOf<PlayerMenu, Rect>() }
   val buttons = remember { PlayerMenu.entries.associateWith { FocusRequester() } }
   LaunchedEffect(state.touches, menu) {
-    if (menu != null) return@LaunchedEffect
+    if (menu != null || state.isSound) return@LaunchedEffect
     delay(HIDE_AFTER_MS)
     state.close()
   }

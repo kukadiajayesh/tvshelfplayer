@@ -2,6 +2,8 @@ package com.tv.shelf.player.ui
 
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.movies.MovieInfo
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 
 fun formatTime(ms: Long): String {
@@ -17,10 +19,14 @@ fun formatMinutes(ms: Long): String {
 }
 
 fun formatSize(bytes: Long): String = when {
+  bytes >= 1_000_000_000_000 -> String.format(Locale.ROOT, "%.1f TB", bytes / 1e12)
   bytes >= 1_000_000_000 -> String.format(Locale.ROOT, "%.1f GB", bytes / 1e9)
   bytes >= 1_000_000 -> "${bytes / 1_000_000} MB"
   else -> "${maxOf(bytes / 1000, 1)} KB"
 }
+
+/** The day, as people write it where the viewer is. Empty if nobody knows. */
+fun formatDate(millis: Long): String = if (millis <= 0) "" else DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(millis))
 
 fun videoCount(count: Int) = if (count == 1) "1 video" else "$count videos"
 

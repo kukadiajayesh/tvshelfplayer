@@ -47,6 +47,9 @@ class Gallery(private val library: LibraryRepository, val google: GooglePhotos, 
     else if (look?.isActive != true && (lookedAt == 0L || SystemClock.elapsedRealtime() - lookedAt > restMs)) refresh(isAsked = false)
   }
 
+  /** Photos may have come or gone. The next time somebody opens the gallery, it looks again. */
+  fun forget() { lookedAt = 0L }
+
   /** [isAsked] if the viewer wants it: then it also looks for newly shared drives. */
   fun refresh(isAsked: Boolean = true) {
     look?.cancel()

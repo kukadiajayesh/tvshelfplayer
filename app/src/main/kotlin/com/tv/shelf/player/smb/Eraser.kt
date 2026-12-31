@@ -39,7 +39,11 @@ class PartlyDeleted(val count: Int, val all: Boolean, cause: IOException) : IOEx
  * Deletes for good: Windows has no recycle bin for what goes over the network. So it only ever deletes what was
  * listed before and is still the same, and nothing outside [root], the Downloads folder.
  */
-class Eraser(private val files: ErasableFiles, private val share: String, private val root: String, private val pause: () -> Unit = { Thread.sleep(400) }) {
+class Eraser(
+  private val files: ErasableFiles, private val share: String, private val root: String,
+  /** What to do when something has changed in the meantime. */
+  private val advice: String = "Look for new videos on Home, and try again.", private val pause: () -> Unit = { Thread.sleep(400) },
+) {
   fun folder(path: String): Doomed {
     checkPlace(path)
     val found = mutableListOf<DoomedFile>()
@@ -56,6 +60,13 @@ class Eraser(private val files: ErasableFiles, private val share: String, privat
     return Doomed(share, found, folders)
   }
 
+  /** Exactly what was picked: these files as they were shown, and everything in these folders. */
+  fun picked(files: List<DoomedFile>, folders: List<String>): Doomed {
+    files.forEach { checkPlace(it.path) }
+    val whole = folders.map(::folder)
+    return Doomed(share, files + whole.flatMap { it.files }, whole.flatMap { it.folders })
+  }
+
   /** The file of [video] with the subtitles that are named after it. */
   fun video(video: Video): Doomed {
     checkPlace(video.path)
@@ -63,7 +74,7 @@ class Eraser(private val files: ErasableFiles, private val share: String, privat
     val entries = files.listAll(share, folder)
     val file = entries.firstOrNull { !it.isDirectory && "$folder\\${it.name}".trimStart('\\') == video.path } ?: throw NotDeletable("It is not there any more. Look for new videos on Home.")
     if (file.isLink) throw NotDeletable("This is a link to another place. Delete it on the PC instead.")
-    if (file.sizeBytes != video.sizeBytes || file.modifiedMillis != video.modifiedMillis) throw NotDeletable(CHANGED)
+    if (file.sizeBytes != video.sizeBytes || file.modifiedMillis != video.modifiedMillis) throw NotDeletable("$CHANGED $advice")
     val others = entries.filter { it != file && !it.isDirectory && (it.extension in DownloadsScanner.VIDEO_EXTENSIONS || it.sizeBytes > LARGE) }
     val subtitles = entries.filter {
       !it.isDirectory && !it.isLink && it.extension in DownloadsScanner.SUBTITLE_EXTENSIONS && isNamedAfter(file, it) && others.none { other -> isNamedAfter(other, it) }
@@ -75,19 +86,20 @@ class Eraser(private val files: ErasableFiles, private val share: String, privat
   }
 
   /** Whatever has been added since the listing stays, and its folder with it. If anything has changed, nothing is deleted. */
-  fun erase(doomed: Doomed) {
+  fun erase(doomed: Doomed, onFile: (DoomedFile) -> Unit = {}) {
     (doomed.files.map { it.path } + doomed.folders).forEach(::checkPlace)
     val left = doomed.files.groupBy { it.path.substringBeforeLast('\\', "") }.flatMap { (folder, expected) ->
       val now = files.listAll(share, folder).associateBy { it.name }
       expected.filter { file ->
         val entry = now[file.name] ?: return@filter false
-        if (entry.isLink || entry.isDirectory || entry.at(folder) != file) throw NotDeletable(CHANGED)
+        if (entry.isLink || entry.isDirectory || entry.at(folder) != file) throw NotDeletable("$CHANGED $advice")
         true
       }
     }
     var count = 0
     try {
       left.forEach { file ->
+        onFile(file)
         unlessGone { files.deleteFile(share, file.path) }
         count++
       }
@@ -141,7 +153,7 @@ class Eraser(private val files: ErasableFiles, private val share: String, privat
   private fun isNamedAfter(video: RemoteEntry, subtitle: RemoteEntry) = DownloadsScanner.ownsSubtitle(video.name, subtitle.name, isOnlyVideo = false)
 
   companion object {
-    private const val CHANGED = "It has changed on the PC since the app last looked. Look for new videos on Home, and try again."
+    private const val CHANGED = "It has changed on the PC since the app last looked."
     /** Hardly anything else than a video, also with an extension the app does not know. */
     private const val LARGE = 50_000_000L
     private val GONE = setOf(NtStatus.STATUS_OBJECT_NAME_NOT_FOUND, NtStatus.STATUS_OBJECT_PATH_NOT_FOUND, NtStatus.STATUS_NO_SUCH_FILE)

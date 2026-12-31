@@ -83,7 +83,7 @@ import kotlinx.coroutines.launch
 fun photoCount(count: Int) = if (count == 1) "1 photo" else "$count photos"
 
 @Composable
-private fun rememberPhoto(photo: Photo): Bitmap? {
+internal fun rememberPhoto(photo: Photo): Bitmap? {
   val loader = LocalContext.current.app.gallery.loader
   val picture by produceState(loader.cached(photo), photo) { value = loader.cached(photo) ?: loader.load(photo) }
   return picture
@@ -209,7 +209,7 @@ private const val INFO_MS = 3_500L
  * what it is. With a finger: swipe, tap for the buttons, and pinch or tap twice to see more of it.
  */
 @Composable
-private fun PhotoViewer(album: Album, start: Int, onShown: (Int) -> Unit, onClose: () -> Unit) {
+internal fun PhotoViewer(album: Album, start: Int, onShown: (Int) -> Unit, onClose: () -> Unit) {
   val pager = rememberPagerState(start) { album.photos.size }
   val scope = rememberCoroutineScope()
   val layout = LocalLayout.current

@@ -84,10 +84,10 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
   private var lastScanAt = 0L
 
   /** Opens a file on whichever PC [share] is. Blocks. */
-  fun open(share: String, path: String): File {
-    val pool = pools[PcShare.pcId(share)] ?: throw IOException("This PC was removed")
-    return pool.open(PcShare.name(share), path)
-  }
+  fun open(share: String, path: String): File = pool(PcShare.pcId(share)).open(PcShare.name(share), path)
+
+  fun pool(pcId: String): SmbPool = pools[pcId] ?: throw IOException("This PC was removed")
+  fun labelOf(share: String) = mutableState.value.pcs.firstOrNull { it.id == PcShare.pcId(share) }?.label ?: "The PC"
 
   /** Every PC with a way to look through all of it. Unless [isFresh], with the drives it had last time. */
   fun sources(isFresh: Boolean): List<Pair<PcConfig, RemoteFiles>> = mutableState.value.pcs.mapNotNull { pc ->
@@ -357,7 +357,8 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
     drives to skipped
   }
 
-  private fun explain(e: Exception, config: PcConfig): String {
+  /** Why nothing can be seen of a PC. */
+  fun explain(e: Exception, config: PcConfig): String {
     val status = e.apiStatus()
     return when {
       e is LibraryException -> e.message!!

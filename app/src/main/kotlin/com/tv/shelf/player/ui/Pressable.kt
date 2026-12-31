@@ -3,6 +3,7 @@ package com.tv.shelf.player.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -54,9 +55,11 @@ fun Pressable(
   isMain: Boolean = false,
   label: String? = null,
   role: Role = Role.Button,
+  /** For OK or a finger held down, which shows more to do with it. */
+  onHold: (() -> Unit)? = null,
   content: @Composable BoxScope.() -> Unit,
 ) {
-  if (Look.isMaterial) return MaterialPressable(onClick, modifier, shape, rest, lift, isMain, label, role, content)
+  if (Look.isMaterial) return MaterialPressable(onClick, modifier, shape, rest, lift, isMain, label, role, onHold, content)
   val events = remember { MutableInteractionSource() }
   val isFocused by events.collectIsFocusedAsState()
   val isPressed by events.collectIsPressedAsState()
@@ -76,7 +79,7 @@ fun Pressable(
       }
       .then(if (rest != null) Modifier.panel(rest, shape) else Modifier)
       .drawBehind { if (light.value > 0f) drawOutline(shape.createOutline(size, layoutDirection, this), Lit, alpha = light.value) }
-      .clickable(events, indication = null, role = role, onClick = onClick)
+      .pressed(events, role, onHold, onClick)
       .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
     contentAlignment = Alignment.Center,
   ) {
@@ -93,7 +96,7 @@ fun Pressable(
  */
 @Composable
 private fun MaterialPressable(
-  onClick: () -> Unit, modifier: Modifier, shape: CornerBasedShape, rest: Panel?, lift: Float, isMain: Boolean, label: String?, role: Role,
+  onClick: () -> Unit, modifier: Modifier, shape: CornerBasedShape, rest: Panel?, lift: Float, isMain: Boolean, label: String?, role: Role, onHold: (() -> Unit)?,
   content: @Composable BoxScope.() -> Unit,
 ) {
   val events = remember { MutableInteractionSource() }
@@ -118,7 +121,7 @@ private fun MaterialPressable(
         drawPath(path, base)
         if (hasRing) drawRing(outline, light.value) else if (light.value > 0f) drawPath(path, Lit, alpha = light.value)
       }
-      .clickable(events, indication = null, role = role, onClick = onClick)
+      .pressed(events, role, onHold, onClick)
       .then(if (label != null) Modifier.semantics { contentDescription = label } else Modifier),
     contentAlignment = Alignment.Center,
   ) {
@@ -127,6 +130,10 @@ private fun MaterialPressable(
     }
   }
 }
+
+private fun Modifier.pressed(events: MutableInteractionSource, role: Role, onHold: (() -> Unit)?, onClick: () -> Unit) =
+  if (onHold == null) clickable(events, indication = null, role = role, onClick = onClick)
+  else combinedClickable(events, indication = null, role = role, onLongClickLabel = "More", onLongClick = onHold, onClick = onClick)
 
 /** Big enough for a finger, and a little smaller for a remote, which never misses. */
 val ButtonHeight: Dp @Composable get() = if (LocalLayout.current.isTv) 44.dp else 50.dp

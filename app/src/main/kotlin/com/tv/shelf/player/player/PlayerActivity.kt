@@ -49,12 +49,14 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
+import com.tv.shelf.player.R
 import com.tv.shelf.player.app
 import com.tv.shelf.player.data.AllInOne
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.data.episodeName
 import com.tv.shelf.player.data.isEpisode
 import com.tv.shelf.player.data.isOnGoogleDrive
+import com.tv.shelf.player.files.isSound
 import com.tv.shelf.player.gdrive.DriveTree
 import com.tv.shelf.player.gdrive.SignInNeeded
 import com.tv.shelf.player.movies.Films
@@ -106,13 +108,17 @@ class PlayerActivity : ComponentActivity() {
     isFromStart = savedInstanceState == null && intent.getBooleanExtra(EXTRA_FROM_START, false)
     val library = app.everything.value
     val fromTorrent = app.torrents.queueWith(currentId)
-    val video = fromTorrent.firstOrNull { it.id == currentId } ?: library.videos.firstOrNull { it.id == currentId }
+    val inLibrary = library.videos.firstOrNull { it.id == currentId }
+    // Anywhere else on a PC, or music.
+    val fromFiles = if (inLibrary == null) app.explorer.queueWith(currentId) else emptyList()
+    val video = (fromTorrent + fromFiles).firstOrNull { it.id == currentId } ?: inLibrary
     // The list is gone if Android restarted the app in the background; Home will load it again.
     if (video == null) return finish()
     all = AllInOne(library)
     val films = Films(all, app.movies.all.value)
     // In a folder with several copies of a film, the next one is no news to somebody who has just seen it.
-    queue = fromTorrent.ifEmpty { null } ?: films.oneEach(all.queueFor(video).filter { it.id == video.id || films.key(it) != films.key(video) })
+    over.isSound = video.isSound
+    queue = fromTorrent.ifEmpty { fromFiles }.ifEmpty { null } ?: films.oneEach(all.queueFor(video).filter { it.id == video.id || films.key(it) != films.key(video) })
 
     // Films are wide. Tablets are big enough to leave it to the viewer.
     if (!isTv && resources.configuration.smallestScreenWidthDp < 600) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -125,7 +131,7 @@ class PlayerActivity : ComponentActivity() {
     }
     onBackPressedDispatcher.addCallback(this) {
       // With a finger the controls go away by a tap, and going back means just that.
-      if (isTv && over.isOpen && !hasError) over.close() else finish()
+      if (isTv && over.isOpen && !hasError && !over.isSound) over.close() else finish()
     }
   }
 
@@ -176,7 +182,8 @@ class PlayerActivity : ComponentActivity() {
       .setHandleAudioBecomingNoisy(true)
       .setSeekBackIncrementMs(SEEK_MS)
       .setSeekForwardIncrementMs(SEEK_MS)
-      .setPauseAtEndOfMediaItems(true)
+      // The next video is announced first, but one song simply follows the other.
+      .setPauseAtEndOfMediaItems(!over.isSound)
       .build()
     this.player = player
     session = MediaSession.Builder(this, player).build()
@@ -190,6 +197,7 @@ class PlayerActivity : ComponentActivity() {
     player.setMediaItems(queue.map(::mediaItem), queue.indexOfFirst { it.id == currentId }.coerceAtLeast(0), resumeAt ?: 0)
     player.prepare()
     player.play()
+    if (over.isSound) over.open()
     if (resumeAt != null) showMessage("Resumed at ${formatTime(resumeAt)}. Press Previous to start over.", RESUME_MESSAGE_MS)
 
     saver = lifecycleScope.launch {
@@ -612,6 +620,8 @@ class PlayerActivity : ComponentActivity() {
     playerView = PlayerView(this).apply {
       keepScreenOn = true
       useController = false
+      // Unless the song brings a picture of its own.
+      if (over.isSound) defaultArtwork = getDrawable(R.drawable.sound)
       setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
       findViewById<ProgressBar>(androidx.media3.ui.R.id.exo_buffering)?.indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
       // It shrinks towards the corner, see moveAside.

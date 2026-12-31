@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -99,8 +100,9 @@ fun NarrowHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
             Text(news.text, Modifier.weight(1f), style = Type.Note, color = if (news.isProblem) Alarm else Quiet)
             if (news.isBusy) Waiting(dot = 6.dp) else RoundButton(Icons.Refresh, "Look for new videos", actions.onRefresh, size = 44.dp)
           }
-          Row(Modifier.padding(start = EdgeH, end = EdgeH, top = 12.dp), Arrangement.spacedBy(10.dp)) {
+          FlowRow(Modifier.padding(start = EdgeH, end = EdgeH, top = 12.dp), Arrangement.spacedBy(10.dp), Arrangement.spacedBy(10.dp)) {
             PillButton("Photos", actions.onPhotos, icon = Icons.Photos, height = 44.dp)
+            PillButton("Files", actions.onFiles, icon = Icons.Folder, height = 44.dp)
             PillButton("Torrent", actions.onTorrent, icon = Icons.Torrent, height = 44.dp)
           }
         }

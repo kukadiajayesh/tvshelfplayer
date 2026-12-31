@@ -1,8 +1,10 @@
 package com.tv.shelf.player.smb
 
 import com.hierynomus.msdtyp.AccessMask
+import com.hierynomus.msdtyp.FileTime
 import com.hierynomus.mserref.NtStatus
 import com.hierynomus.msfscc.FileAttributes
+import com.hierynomus.msfscc.fileinformation.FileBasicInformation
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.mssmb2.SMBApiException
@@ -20,7 +22,10 @@ import com.tv.shelf.player.data.PcShare
 import com.tv.shelf.player.data.driveLetter
 import java.io.Closeable
 import java.io.IOException
+import java.io.InputStream
 import java.io.InterruptedIOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.EnumSet
 import java.util.concurrent.TimeUnit
 
@@ -83,6 +88,121 @@ class SmbPool(private val config: PcConfig) : RemoteFiles, ErasableFiles, Closea
   // Asked again after a lost connection they may find it gone already, see Eraser.
   override fun deleteFile(share: String, path: String) = withReconnect { diskShare(share).rm(path) }
   override fun deleteEmptyFolder(share: String, path: String) = withReconnect { diskShare(share).rmdir(path, false) }
+
+  /** With links and hidden files, but without what belongs to Windows itself. */
+  fun browse(share: String, path: String): List<RemoteEntry> = entries(share, path) { !it.has(FileAttributes.FILE_ATTRIBUTE_SYSTEM) }
+
+  fun find(share: String, path: String): RemoteEntry? = try {
+    withReconnect {
+      val info = diskShare(share).getFileInformation(path)
+      val attributes = info.basicInformation.fileAttributes
+      RemoteEntry(
+        path.substringAfterLast('\\'), info.standardInformation.isDirectory, info.standardInformation.endOfFile, info.basicInformation.lastWriteTime.toEpochMillis(),
+        attributes.has(FileAttributes.FILE_ATTRIBUTE_HIDDEN), attributes.has(FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT),
+      )
+    }
+  } catch (e: IOException) {
+    if (e.apiStatus() in GONE) null else throw e
+  }
+
+  /** How many bytes are free for this account, and how many there are. */
+  fun room(share: String): Pair<Long, Long> = withReconnect { diskShare(share).shareInformation.let { it.callerFreeSpace to it.totalSpace } }
+
+  fun createFolder(share: String, path: String) = withReconnect { diskShare(share).mkdir(path) }
+
+  fun rename(share: String, from: String, to: String, replaces: Boolean) = withReconnect {
+    diskShare(share).open(from, EnumSet.of(AccessMask.DELETE, AccessMask.FILE_READ_ATTRIBUTES), null, SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_OPEN, null)
+      .use { it.rename(to, replaces) }
+  }
+
+  fun setTime(share: String, path: String, modifiedMillis: Long) {
+    val keep = FileBasicInformation.DONT_SET
+    // Not worth an error: the file itself is fine.
+    runCatching { diskShare(share).setFileInformation(path, FileBasicInformation(keep, keep, FileTime.ofEpochMillis(modifiedMillis), keep, 0)) }
+  }
+
+  /**
+   * Lets the PC copy a file by itself, also from one drive to another. Where it cannot, everything goes over the network twice.
+   * The library can only do this within one share, so the two requests for it are made here: MS-SMB2, 2.2.31.1 and 2.2.32.
+   */
+  fun copy(fromShare: String, from: String, toShare: String, to: String, onBytes: (Long) -> Unit) {
+    var time = 0L
+    open(fromShare, from).use { source ->
+      val info = source.fileInformation
+      time = info.basicInformation.lastWriteTime.toEpochMillis()
+      val size = info.standardInformation.endOfFile
+      openNew(toShare, to).use { target ->
+        var at = 0L
+        /** Null once the PC turned out not to do it. */
+        var key = if (size == 0L) null else try {
+          source.ioctl(GET_COPY_KEY, true, ByteArray(0), 0, 0).copyOf(KEY_SIZE)
+        } catch (_: SMBApiException) {
+          null
+        }
+        val buffer by lazy { ByteArray(MAX_READ) }
+        while (at < size) {
+          var count = minOf(COPY_PIECE, size - at)
+          if (key != null) try {
+            val request = copyRequest(key, at, count)
+            target.ioctl(COPY_BY_KEY, true, request, 0, request.size)
+          } catch (e: SMBApiException) {
+            // Only at the start. Later it is something else, such as a full drive.
+            if (at > 0 || e.status == NtStatus.STATUS_DISK_FULL) throw e
+            key = null
+          }
+          if (key == null) {
+            count = source.read(buffer, at, 0, buffer.size).toLong()
+            if (count <= 0) throw IOException("$from ended early")
+            target.write(buffer, at, 0, count.toInt())
+          }
+          at += count
+          onBytes(count)
+        }
+      }
+    }
+    setTime(toShare, to, time)
+  }
+
+  fun read(share: String, path: String): InputStream {
+    val file = open(share, path)
+    return object : InputStream() {
+      private var at = 0L
+      private val one = ByteArray(1)
+      override fun read() = if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xFF
+      override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        val count = translated { file.read(bytes, at, offset, length) }
+        if (count > 0) at += count
+        return if (count <= 0) -1 else count
+      }
+      // The connection may already be gone, which closed the file for us.
+      override fun close() { runCatching { file.closeSilently() } }
+    }
+  }
+
+  /** A file that was not there before, open for writing. */
+  class NewFile(private val file: File) : Closeable {
+    private var at = 0L
+    fun write(bytes: ByteArray, count: Int) {
+      var done = 0
+      while (done < count) done += file.write(bytes, at + done, done, count - done).toInt()
+      at += count
+    }
+    override fun close() = file.close()
+  }
+  fun create(share: String, path: String) = NewFile(openNew(share, path))
+
+  // Windows only copies by itself into a file that may be read too.
+  private fun openNew(share: String, path: String): File = withReconnect {
+    diskShare(share).openFile(path, EnumSet.of(AccessMask.GENERIC_READ, AccessMask.GENERIC_WRITE), null, EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ), SMB2CreateDisposition.FILE_CREATE, null)
+  }
+
+  private inline fun <T> translated(block: () -> T): T = try {
+    block()
+  } catch (e: Exception) {
+    e.rethrowIfInterrupted()
+    throw e.asIOException()
+  }
 
   private fun entries(share: String, path: String, isWanted: (attributes: Long) -> Boolean): List<RemoteEntry> = withReconnect {
     diskShare(share).list(path)
@@ -181,6 +301,27 @@ class SmbPool(private val config: PcConfig) : RemoteFiles, ErasableFiles, Closea
 
   companion object {
     const val MAX_READ = 1024 * 1024
+    /** Small enough that the viewer sees it going on, and can stop it. */
+    private const val COPY_PIECE = 16L * 1024 * 1024
+    /** No server has to take more than 16 pieces of this size at once. */
+    private const val COPY_CHUNK = 1024 * 1024L
+    private const val GET_COPY_KEY = 0x00140078
+    private const val COPY_BY_KEY = 0x001440F2
+    private const val KEY_SIZE = 24
+
+    /** Asks for [count] bytes of the file with that [key], from [at] on and to the same place in the new one. */
+    private fun copyRequest(key: ByteArray, at: Long, count: Long): ByteArray {
+      val chunks = ((count + COPY_CHUNK - 1) / COPY_CHUNK).toInt()
+      return ByteBuffer.allocate(KEY_SIZE + 8 + chunks * 24).order(ByteOrder.LITTLE_ENDIAN).apply {
+        put(key)
+        putInt(chunks).putInt(0)
+        repeat(chunks) {
+          val from = it * COPY_CHUNK
+          putLong(at + from).putLong(at + from).putInt(minOf(COPY_CHUNK, count - from).toInt()).putInt(0)
+        }
+      }.array()
+    }
+    private val GONE = setOf(NtStatus.STATUS_OBJECT_NAME_NOT_FOUND, NtStatus.STATUS_OBJECT_PATH_NOT_FOUND, NtStatus.STATUS_NO_SUCH_FILE)
     private const val SHARE_KIND_MASK = 0xFFFF
     private const val SHARE_KIND_DISK = 0
     private val LOST_SESSION = setOf(

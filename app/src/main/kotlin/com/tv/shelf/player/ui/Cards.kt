@@ -140,9 +140,12 @@ internal fun PictureCard(
   isStack: Boolean = false,
   /** For OK or a finger held down. */
   onHold: (() -> Unit)? = null,
+  holdLabel: String = "Delete",
   aspect: Float = 16f / 9,
   /** Without it a screen reader still says [title] and [note]. */
   hasText: Boolean = true,
+  /** Stands where the picture would be, for what has none. */
+  sign: ImageVector? = null,
 ) {
   val events = remember { MutableInteractionSource() }
   val isFocused by events.collectIsFocusedAsState()
@@ -175,7 +178,7 @@ internal fun PictureCard(
           }
         )
         .background(Panel.Button.fill)
-        .combinedClickable(events, indication = null, role = Role.Button, onLongClickLabel = "Delete".takeIf { onHold != null }, onLongClick = onHold, onClick = onClick)
+        .combinedClickable(events, indication = null, role = Role.Button, onLongClickLabel = holdLabel.takeIf { onHold != null }, onLongClick = onHold, onClick = onClick)
         .semantics { contentDescription = listOfNotNull(title, note, stars?.let { "rated ${it.removePrefix("★ ")}" }).joinToString() }
     ) {
       Box(Modifier.fillMaxSize().clearAndSetSemantics {}) {
@@ -189,6 +192,8 @@ internal fun PictureCard(
             },
             contentScale = ContentScale.Crop,
           )
+        } else if (sign != null) {
+          Icon(sign, null, Modifier.align(Alignment.Center).size(44.dp), tint = Quiet)
         } else {
           Text(title, Modifier.align(Alignment.Center).padding(16.dp), style = Type.Card, color = Quiet, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }

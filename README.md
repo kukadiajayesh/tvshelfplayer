@@ -18,6 +18,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 - **Deletes** videos and folders on a PC, after asking.
 - **Plays torrents** while they are still downloading, from a magnet link or a `.torrent` file, or keeps them on a list to watch later.
 - **Plays in other apps** such as VLC, if you prefer.
+- **Explores all files** on the drives your PCs share: open, copy, move, rename and delete them, make folders, search, and save them on the device or add files from it.
 - **Shows your photos** from the PCs as albums, with a slideshow, and the ones you pick from Google Photos.
 
 ### The player
@@ -40,7 +41,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 3. Turn on file sharing for your network, and keep the PC awake while you watch.
 4. Note the PC's IP address, such as `192.168.1.20`. Many TVs cannot look up a PC by its name.
 
-For videos the app only looks in a folder called Downloads, and for photos also in Pictures, Photos and DCIM. Hidden folders and the rest of the drive are never read.
+For videos the app only looks in a folder called Downloads, and for photos also in Pictures, Photos and DCIM. It only reads the rest of a drive when you go there yourself, in **Files**.
 
 ## Build and install
 
@@ -87,7 +88,8 @@ For Google Photos, also turn on the **Google Photos Picker API** in the same pro
 
 ## Good to know
 
-- **Deleting is permanent.** Files on a PC do not go to the recycle bin. The app never deletes anything outside Downloads, and nothing in Google Drive.
+- **Deleting is permanent.** Files on a PC do not go to the recycle bin. On the pages of films and folders the app only deletes what is in Downloads. In **Files** it deletes whatever you choose, after saying exactly what that is, but not what Windows itself needs, and never anything in Google Drive.
+- **Copying** from one drive to another on the same PC happens on the PC. Between two PCs it goes through your device, so a cable is faster than Wi-Fi. A file only gets its name once it is complete, so nothing is lost if you stop it.
 - **Torrents** are also shared with others while you watch, and they can see the address of your network. The video is deleted from the device when you leave the page. It needs as much free space as the video is large. On a TV the easiest way is to put the `.torrent` file in the Downloads folder of a PC. Only open what you are allowed to watch.
 - **Glass** comes in two kinds, in **Settings > Kind of glass**: frosted, which blurs what is behind a panel, and liquid, which is clearer and bends it deep into the edges. Frosted glass needs Android 12, liquid glass Android 13. Devices that advise against it, as many TVs do, get solid panels. **Settings > Glass effects** turns it on anyway.
 - **The software decoder** is slow. Use it for videos with wrong colors or a broken picture.
@@ -103,6 +105,7 @@ Kotlin and Jetpack Compose, with Media3 for playing, smbj for Windows file shari
 | `player` | The player, and playing in other apps |
 | `data` | The library, films and series, progress, settings |
 | `smb` | Reading and deleting files on a PC |
+| `files` | The file explorer: copying, moving, saving |
 | `gdrive` | Google sign-in and Google Drive |
 | `photos` | The photo gallery and Google Photos |
 | `movies` | TMDB, Gemini and search |
@@ -114,7 +117,7 @@ Run the tests:
 ./gradlew :app:testDebugUnitTest
 ```
 
-Two of them talk to a real file server, and are skipped unless `SMB_TEST_HOST`, `SMB_TEST_USER` and `SMB_TEST_PASSWORD` are set.
+Some of them talk to a real file server, and are skipped unless `SMB_TEST_HOST`, `SMB_TEST_USER` and `SMB_TEST_PASSWORD` are set. Those that change files also need `SMB_TEST_SHARES`, with two shares such as `D,Media`. They work in a new folder there and remove it afterwards.
 
 ## Credits
 

@@ -13,6 +13,7 @@ import com.tv.shelf.player.data.ProgressStore
 import com.tv.shelf.player.data.SavedLibrary
 import com.tv.shelf.player.data.ThumbnailLoader
 import com.tv.shelf.player.gdrive.DriveState
+import com.tv.shelf.player.files.Explorer
 import com.tv.shelf.player.gdrive.DriveStatus
 import com.tv.shelf.player.gdrive.GoogleDrive
 import com.tv.shelf.player.movies.ArtLoader
@@ -61,6 +62,7 @@ class TvShelfPlayerApp : Application() {
 
   val look by lazy { LookChoice(getSharedPreferences("looks", MODE_PRIVATE)) }
   val gallery by lazy { Gallery(library, GooglePhotos(this, filesDir.resolve("google-photos"), scope), scope, cacheDir.resolve("photos")) }
+  val explorer by lazy { Explorer(this, library, progress, gallery, scope) }
   val watchLater by lazy { WatchLater(this, scope) }
   val torrents by lazy { Torrents(this, scope, watchLater) }
   /** How many of the app's screens are in front: Home, the player, or both for a moment. */
