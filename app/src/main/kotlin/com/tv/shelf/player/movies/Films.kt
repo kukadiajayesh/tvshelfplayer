@@ -1,0 +1,51 @@
+package com.tv.shelf.player.movies
+
+import com.tv.shelf.player.data.AllInOne
+import com.tv.shelf.player.data.Progress
+import com.tv.shelf.player.data.Video
+
+/** Brings the copies of a film together: the same film in several qualities, on several drives or PCs. */
+class Films(private val all: AllInOne, private val movies: Map<String, MovieInfo>) {
+  private val copies: Map<String, List<Video>> by lazy { all.videos.groupBy(::key) }
+
+  /** The same for all copies of a film, also for differently named ones once TMDB knows what they are. */
+  fun key(video: Video): String {
+    if (!all.isFilm(video)) return video.id
+    val info = movies[video.infoKey]
+    val afterYear = video.path.substringAfterLast('\\').split(year).last()
+    val part = part.find(afterYear)?.groupValues?.get(1)
+    return when {
+      // Has the film's name, but is not the film.
+      bonus.containsMatchIn(afterYear) -> video.id
+      // Half a film each, so not copies of each other. The same halves in two qualities are.
+      part != null -> "part $part|" + (info?.let { "${it.title.lowercase()}|${it.year}" } ?: video.infoKey)
+      info != null -> "tmdb|${info.title.lowercase()}|${info.year}"
+      // "Part 1" and the like may be anything.
+      video.title.isSpecific -> video.infoKey
+      else -> video.id
+    }
+  }
+
+  /** All copies, the one to play first: started before untouched, reachable before not, then the best. */
+  fun copiesOf(video: Video, progress: Map<String, Progress> = emptyMap()): List<Video> =
+    copies[key(video)].orEmpty().ifEmpty { listOf(video) }.sortedWith(
+      compareByDescending<Video> { copy -> all.progress(copy, progress)?.takeIf { it.isResumable }?.updatedAt ?: 0L }
+        .thenBy { !all.isReachable(it) }
+        .thenByDescending { it.sizeBytes }
+    )
+
+  /** How far the viewer is with the film, whichever copy that was. */
+  fun progress(video: Video, progress: Map<String, Progress>): Progress? =
+    copiesOf(video).mapNotNull { all.progress(it, progress) }
+      // A short look into another copy says nothing about the film.
+      .maxWithOrNull(compareBy<Progress> { it.isResumable || it.isWatched }.thenBy { it.updatedAt })
+
+  /** [videos] with one entry for each film, where its first copy was. */
+  fun oneEach(videos: List<Video>): List<Video> = videos.distinctBy(::key)
+
+  private companion object {
+    val year = Regex("""(?:19|20)\d{2}""")
+    val part = Regex("""(?:^|[^a-z])(?:cd|dis[ck]|part|pt)[ ._-]?(\d)(?!\d)""", RegexOption.IGNORE_CASE)
+    val bonus = Regex("""(?:^|[^a-z])(?:trailer|teaser|featurettes?|extras?|deleted[ ._-]scenes?|behind[ ._-]the[ ._-]scenes|making[ ._-]of)(?![a-z])""", RegexOption.IGNORE_CASE)
+  }
+}

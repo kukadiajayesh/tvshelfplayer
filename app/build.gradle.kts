@@ -24,11 +24,11 @@ fun javaString(key: String): String =
   "\"" + connection[key].orEmpty().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 android {
-  namespace = "com.shelf.tv.play"
+  namespace = "com.tv.shelf.player"
   compileSdk = 36
 
   defaultConfig {
-    applicationId = "com.shelf.tv.play"
+    applicationId = "com.tv.shelf.player"
     minSdk = 26
     targetSdk = 36
     versionCode = 1

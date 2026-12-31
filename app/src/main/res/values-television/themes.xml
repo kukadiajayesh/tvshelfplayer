@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- TVs have no status bar to keep in view. -->
-    <style name="Theme.ShelfTvPlay" parent="Theme.ShelfTvPlay.Base">
+    <style name="Theme.TvShelfPlayer" parent="Theme.TvShelfPlayer.Base">
         <item name="android:windowFullscreen">true</item>
     </style>
 </resources>
