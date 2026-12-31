@@ -10,6 +10,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Notices a video that stands still although there is plenty to play. The picture waits for the sound, and the Dolby
@@ -63,6 +64,9 @@ class ChosenRenderers(context: Context) : DefaultRenderersFactory(context) {
   @Volatile var decoding = Decoding.Automatic
   /** No longer leaves Dolby and the like to the TV. */
   @Volatile var isSoundStuck = false
+  /** What the device says about its decoders for pictures, by name. */
+  private val kinds = ConcurrentHashMap<String, Decoding>()
+  fun kindOf(decoder: String): Decoding? = kinds[decoder]
   private val isDecodingAll get() = isSoundStuck || decoding == Decoding.Software
 
   init {
@@ -71,6 +75,9 @@ class ChosenRenderers(context: Context) : DefaultRenderersFactory(context) {
     setEnableDecoderFallback(true)
     setMediaCodecSelector { type, isSecure, isTunneling ->
       val all = MediaCodecSelector.DEFAULT.getDecoderInfos(type, isSecure, isTunneling)
+      if (MimeTypes.isVideo(type)) all.forEach {
+        if (it.hardwareAccelerated) kinds[it.name] = Decoding.Hardware else if (it.softwareOnly) kinds[it.name] = Decoding.Software
+      }
       when {
         MimeTypes.isVideo(type) -> all.filter { decoding.allows(it.hardwareAccelerated, it.softwareOnly) }
         // Without one of the device's, FFmpeg gets it.

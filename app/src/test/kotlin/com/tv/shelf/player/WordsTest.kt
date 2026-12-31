@@ -69,5 +69,7 @@ class WordsTest {
     val lit = pixels.indices.filter { pixels[it] and 0xFF > 0 }
     assertEquals(listOf(30, 31, 32, 39, 40, 41, 48, 49, 50), lit)
     assertTrue(pixels.all { it ushr 24 == 0xFF })
+    // White stays without a tint: every channel gets its ninth.
+    assertTrue(lit.all { pixels[it] == 0xFF1C1C1C.toInt() })
   }
 }

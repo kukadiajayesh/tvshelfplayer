@@ -49,7 +49,7 @@ class AllInOne(private val state: LibraryState) {
 
   fun isReachable(video: Video) = PcShare.pcId(playable(video).share) !in state.unreachable
 
-  /** The copy to play: the PC's, unless the PC could not be reached. */
+  /** The copy to play: the PC's, unless the PC could not be reached. Whoever picks the one on Google Drive gets that. */
   fun playable(video: Video): Video = copyOf(video)?.takeIf { !video.isOnGoogleDrive && PcShare.pcId(video.share) in state.unreachable } ?: video
 
   /** Whether [video] stands for itself, and so has a page of its own, unlike an episode or a lesson in a folder. */
