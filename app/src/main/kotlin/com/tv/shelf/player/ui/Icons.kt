@@ -1,0 +1,48 @@
+package com.tv.shelf.player.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.unit.dp
+
+/** Drawn on a grid of 24 by 24, all with the same line. */
+object Icons {
+  val Home = icon("M4 11L12 4l8 7v9h-5v-6H9v6H4z")
+  val Series = icon("M3.5 6h17v11.5h-17zM9 21h6")
+  val Folder = icon("M3 6h6.5l2 2.5H21V19H3z")
+  val Film = icon("M3.5 5h17v14h-17zM8 5v14M16 5v14M3.5 12h17")
+  val Search = icon("M17.5 11a6.5 6.5 0 1 1-13 0 6.500 6.500 0 0 1 13 0M16 16l4.5 4.5")
+  val Settings = icon("M4 7.5h7.4M16.6 7.5H20M4 16.5h3.4M12.6 16.5H20M16.6 7.5a2.6 2.6 0 1 1-5.2 0 2.6 2.6 0 0 1 5.2 0M12.6 16.5a2.6 2.6 0 1 1-5.2 0 2.6 2.6 0 0 1 5.2 0")
+  val Refresh = icon("M19.5 12a7.5 7.5 0 1 1-2.2-5.3L20 9.4M20 4v5.4h-5.4")
+  val Play = icon("", "M8 5.500v13l10.500-6.500z")
+  val Pause = icon("M8.500 6.500v11M15.500 6.500v11", width = 3.6f)
+  val Previous = icon("M5.5 5.5v13", "M18 5.500v13L8.500 12z")
+  val Next = icon("M18.5 5.5v13", "M6 5.500v13l9.500-6.500z")
+  val Back10 = icon("M12 5.500A7.200 7.200 0 1 1 5 11M12 2.200v6.600L7.600 5.500z")
+  val Forward10 = icon("M12 5.500A7.200 7.200 0 1 0 19 11M12 2.200v6.600l4.400-3.300z")
+  val Subtitles = icon("M5.500 5.500h13a2.500 2.500 0 0 1 2.500 2.500v8.500a2.500 2.500 0 0 1-2.500 2.500h-13A2.500 2.500 0 0 1 3 16.500V8a2.500 2.500 0 0 1 2.500-2.500zM7 14.500h4.500M14.500 14.500H17")
+  val Sound = icon("M4 9.800v4.400h3.600l5 4V5.800l-5 4zM16.200 9a4.200 4.200 0 0 1 0 6")
+  val Speed = icon("M4.500 17.500a9 9 0 1 1 15 0M12 13.500l4-4.500")
+  val Pc = icon("M3.5 5h17v11h-17zM8.5 20h7M12 16v4")
+  val Cloud = icon("M7.200 18.500h9.600a4.100 4.100 0 0 0 .7-8.100 6 6 0 0 0-11.400-.6 4.400 4.400 0 0 0 1.100 8.700z")
+  val Microphone = icon("M12 3.500a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3zM5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3")
+  val Check = icon("M5 12.5l4.5 4.5L19 7.5")
+  val Forward = icon("M9 5.5l6.5 6.5L9 18.5")
+  val Back = icon("M15 5.5L8.5 12l6.500 6.500")
+  val Down = icon("M5.5 9l6.5 6.5L18.5 9")
+  val Plus = icon("M12 5v14M5 12h14")
+  val Alert = icon("M20.500 12a8.500 8.500 0 1 1-17 0 8.500 8.500 0 0 1 17 0M12 7.500V13M12 16.400v.2")
+  val OtherApp = icon("M14 4h6v6M20 4l-9 9M18 14v6H4V6h6")
+  val User = icon("M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4.500 20.500c.8-4 3.700-6 7.500-6s6.700 2 7.500 6")
+  val Star = icon("", "M12 3.500l2.600 5.500 6 .8-4.400 4.200 1.100 6-5.300-2.900L6.700 20l1.100-6L3.400 9.800l6-.8z")
+
+  private fun icon(lines: String, filled: String = "", width: Float = 2f): ImageVector =
+    ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f).apply {
+      val ink = SolidColor(Color.White)
+      if (lines.isNotEmpty()) addPath(addPathNodes(lines), stroke = ink, strokeLineWidth = width, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
+      if (filled.isNotEmpty()) addPath(addPathNodes(filled), fill = ink, stroke = ink, strokeLineWidth = 1f, strokeLineJoin = StrokeJoin.Round)
+    }.build()
+}

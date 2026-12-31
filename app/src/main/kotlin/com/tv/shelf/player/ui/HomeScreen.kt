@@ -2,22 +2,15 @@ package com.tv.shelf.player.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,11 +23,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.tv.shelf.player.data.AllInOne
 import com.tv.shelf.player.data.Folder
@@ -46,217 +39,146 @@ import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.data.isOnGoogleDrive
 import com.tv.shelf.player.movies.Films
 
-@Composable
-fun HomeScreen(
-  state: LibraryState,
-  all: AllInOne,
-  films: Films,
-  progress: Map<String, Progress>,
-  onFolder: (Folder) -> Unit,
-  onSeries: (Series) -> Unit,
-  onVideo: (Video) -> Unit,
+/** What can be done from Home. */
+class HomeActions(
+  val onFolder: (Folder) -> Unit,
+  val onSeries: (Series) -> Unit,
+  /** Goes on with exactly this copy. */
+  val onVideo: (Video) -> Unit,
   /** For a video that was picked from a list rather than to go on with. */
-  onFilm: (Video) -> Unit,
-  onSearch: () -> Unit,
-  onRefresh: () -> Unit,
-  onSettings: () -> Unit,
-  onAddPc: () -> Unit,
-  onDrive: () -> Unit,
-) {
+  val onFilm: (Video) -> Unit,
+  val onSearch: () -> Unit,
+  val onRefresh: () -> Unit,
+  val onSettings: () -> Unit,
+  val onAddPc: () -> Unit,
+  val onDrive: () -> Unit,
+)
+
+/** What Home shows, on a screen of any shape. */
+class HomeContent(val state: LibraryState, val all: AllInOne, val films: Films, val progress: Map<String, Progress>, val featured: Featured?, val started: List<Video>, val recent: List<Video>) {
+  /** Folders first, then the films that are not in one. */
+  val movies: List<Any> = all.folders + films.oneEach(all.looseVideos)
+  /** What the list on Home consists of before the rows of movies, from top to bottom. */
+  val parts = listOfNotNull("top", "continue".takeIf { started.isNotEmpty() }, "recent".takeIf { recent.isNotEmpty() }, "series".takeIf { all.series.isNotEmpty() }, "all")
+  val movieCount = all.folders.sumOf { it.videoCount } + all.looseVideos.size
+
+  /** The copy of a film to play: the one that was started, or else the best. */
+  fun best(film: Video) = films.copiesOf(film, progress).first()
+}
+
+@Composable
+fun HomeScreen(state: LibraryState, all: AllInOne, films: Films, progress: Map<String, Progress>, actions: HomeActions) {
   if (state.drives.isEmpty()) {
-    HomeMessage(state, onRefresh, onSettings, onAddPc, onDrive)
+    HomeMessage(state, actions)
     return
   }
   val started = remember(films, progress) {
     all.videos.mapNotNull { v -> all.progress(v, progress)?.takeIf { it.isResumable }?.let { v to it } }
       .sortedByDescending { it.second.updatedAt }.map { it.first }.let(films::oneEach).take(15)
   }
-  val layout = LocalLayout.current
   // On a small collection this would only repeat the list below it.
   val recent = remember(films) { if (all.videos.size > 10) films.oneEach(all.videos.sortedByDescending { it.modifiedMillis }).take(15) else emptyList() }
-  // Folders first, then the films that are not in one.
-  val rows = remember(films, layout.columns) { (all.folders + films.oneEach(all.looseVideos)).chunked(layout.columns) }
-  val hasMovieInfo = LocalMovies.current.isNotEmpty()
-  val featured = remember(films) { films.oneEach(all.featured) }
-  val slider = remember(featured) { SliderState(featured) }
-  val focus = rememberFocusMemory(
-    "slider".takeIf { all.featured.isNotEmpty() } ?: started.firstOrNull()?.let { "continue|${it.id}" } ?: recent.firstOrNull()?.let { "recent|${it.id}" }
-      ?: all.folders.firstOrNull()?.let { "all|${it.id}" } ?: all.looseVideos.firstOrNull()?.let { "all|${it.id}" }
-  )
-
-  @Composable
-  fun Card(video: Video, key: String, modifier: Modifier) =
-    FilmCard(video, all, films, progress, { onFilm(video) }, modifier.remembered(focus, key))
-
+  val newest = remember(films) { films.oneEach(all.featured) }
+  val ambience = LocalAmbience.current
+  val featured = remember(newest) {
+    if (newest.isEmpty()) null else ambience.featured?.takeIf { it.all == newest } ?: Featured(newest).also { ambience.featured = it }
+  }
+  if (featured != null) LoadPictures(featured)
+  val content = remember(state, films, progress, featured, started, recent) { HomeContent(state, all, films, progress, featured, started, recent) }
+  val layout = LocalLayout.current
+  // One list for every shape of the screen, so that turning a phone keeps the place in it.
   val list = rememberLazyListState()
-  // Turning a phone changes how many films fit in a row. The same films stay in view, not the same row number.
-  val above = 2 + listOf(featured, started, recent, all.series).count { it.isNotEmpty() }
+  // That also changes how many films fit in a row. The same films stay in view, not the same row number.
   var columns by rememberSaveable { mutableIntStateOf(layout.columns) }
   LaunchedEffect(layout.columns) {
-    val row = list.firstVisibleItemIndex - above
-    if (row > 0 && columns != layout.columns) list.scrollToItem(above + row * columns / layout.columns)
+    val row = list.firstVisibleItemIndex - content.parts.size
+    if (row > 0 && columns != layout.columns) list.scrollToItem(content.parts.size + row * columns / layout.columns)
     columns = layout.columns
   }
-
-  LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(vertical = EdgeV), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-    item(key = "header") { Header(state, onSearch, onRefresh, onSettings) }
-    if (all.featured.isNotEmpty()) item(key = "slider") {
-      MovieSlider(slider, { films.progress(it, progress) }, all::source, onFilm, Modifier.padding(horizontal = EdgeH).remembered(focus, "slider"))
-    }
-    listOf(Triple("continue", "Continue watching", started), Triple("recent", "Recently added", recent)).forEach { (key, title, videos) ->
-      if (videos.isNotEmpty()) item(key = key) {
-        Column {
-          ShelfTitle(title)
-          LazyRow(
-            Modifier.focusRestorer(),
-            contentPadding = PaddingValues(horizontal = EdgeH, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(layout.gap),
-          ) {
-            items(videos, key = { it.id }) {
-              val id = "$key|${it.id}"
-              // Goes on with exactly the copy that was started.
-              if (key == "continue") VideoCard(it, all.progress(it, progress), { onVideo(it) }, Modifier.width(layout.cardWidth).remembered(focus, id), all.source(it))
-              else Card(it, id, Modifier.width(layout.cardWidth))
-            }
-          }
-        }
-      }
-    }
-    if (all.series.isNotEmpty()) item(key = "series") {
-      Column {
-        ShelfTitle("Series", if (all.series.size == 1) "1 show" else "${all.series.size} shows")
-        LazyRow(
-          Modifier.focusRestorer(),
-          contentPadding = PaddingValues(horizontal = EdgeH, vertical = 12.dp),
-          horizontalArrangement = Arrangement.spacedBy(layout.gap),
-        ) {
-          items(all.series, key = { it.id }) { SeriesCard(it, { onSeries(it) }, Modifier.width(layout.cardWidth).remembered(focus, it.id)) }
-        }
-      }
-    }
-    item(key = "all") {
-      val count = all.folders.sumOf { it.videoCount } + all.looseVideos.size
-      ShelfTitle("All movies", if (count == 0) "No videos here" else videoCount(count))
-    }
-    // On a TV the row number never changes for another reason than new films, and then the selected one should stay.
-    itemsIndexed(rows, key = { index, row -> if (!layout.isTv) "row|$index" else row.first().let { if (it is Folder) it.id else (it as Video).id } }) { _, row ->
-      Row(Modifier.padding(horizontal = EdgeH), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
-        row.forEach {
-          if (it is Folder) {
-            FolderCard(it, { onFolder(it) }, Modifier.weight(1f).remembered(focus, "all|${it.id}"), all.source(it))
-          } else if (it is Video) {
-            Card(it, "all|${it.id}", Modifier.weight(1f))
-          }
-        }
-        repeat(layout.columns - row.size) { Spacer(Modifier.weight(1f)) }
-      }
-    }
-    // TMDB asks for this wherever its data is used.
-    if (hasMovieInfo) item(key = "credits") {
-      Text(
-        "Descriptions, pictures and ratings: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.",
-        Modifier.padding(horizontal = EdgeH),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
-  }
+  if (layout.isNarrow) NarrowHome(content, actions, list) else WideHome(content, actions, list)
 }
 
+/** Something to go on with: exactly this copy, not just any of the film. */
 @Composable
-private fun ShelfTitle(title: String, note: String? = null) {
-  Row(Modifier.padding(horizontal = EdgeH), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-    Text(title, Modifier.alignByBaseline(), style = MaterialTheme.typography.headlineSmall)
-    if (note != null) Text(note, Modifier.alignByBaseline(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-  }
+fun StartedCard(video: Video, home: HomeContent, onClick: () -> Unit, modifier: Modifier) {
+  val progress = home.all.progress(video, home.progress)
+  val show = home.all.showOf(video)
+  if (show != null) EpisodeCard(video, show, progress, onClick, modifier) else VideoCard(video, progress, onClick, modifier)
 }
 
-@Composable
-private fun Header(state: LibraryState, onSearch: () -> Unit, onRefresh: () -> Unit, onSettings: () -> Unit) {
-  @Composable
-  fun Title(modifier: Modifier) =
-    Column(modifier) {
-      Text("TvShelfPlayer", style = MaterialTheme.typography.headlineMedium)
-      val (drive, onPcs) = state.drives.partition { it.downloads.isOnGoogleDrive }
-      val pcs = onPcs.map { PcShare.pcId(it.share) }.toSet()
-      val pcNames = if (state.pcs.size == 1) listOf("your PC").filter { pcs.isNotEmpty() } else state.pcs.filter { it.id in pcs }.map { it.label }
-      val names = pcNames + listOf("Google Drive").filter { drive.isNotEmpty() }
-      val sources = "Playing from " + if (names.size < 2) names.joinToString() else "${names.dropLast(1).joinToString()} and ${names.last()}"
-      val problem = state.error ?: state.driveProblem ?: state.skipped.values.flatten().takeIf { it.isNotEmpty() }?.let { "Skipped: ${it.joinToString()}" }
-      when {
-        state.isScanning -> Scanning("Scanning ${if (state.pcs.size == 1) "your PC" else "your PCs"} for new videos…", Modifier.padding(top = 4.dp))
-        // Without a connected Drive this is only a quick look whether there is one.
-        state.isDriveLoading && drive.isNotEmpty() -> Scanning("Scanning Google Drive for new videos…", Modifier.padding(top = 4.dp))
-        else -> Text(
-          problem ?: sources,
-          style = MaterialTheme.typography.bodyMedium,
-          color = if (problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-    }
+/** Where the videos come from, or what is wrong or going on there. */
+class SourceNews(val text: String, val isProblem: Boolean, val isBusy: Boolean)
 
-  @Composable
-  fun Buttons() {
-    OutlinedButton(onClick = onSearch) { Text("Search") }
-    OutlinedButton(onClick = onRefresh) { Text("Refresh") }
-    OutlinedButton(onClick = onSettings) { Text("Settings") }
-  }
-
-  if (LocalLayout.current.isNarrow) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = EdgeH), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-      Title(Modifier)
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Buttons() }
-    }
-  } else {
-    Row(Modifier.fillMaxWidth().padding(horizontal = EdgeH), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      Title(Modifier.weight(1f))
-      Buttons()
-    }
-  }
-}
-
-@Composable
-private fun Scanning(text: String, modifier: Modifier = Modifier) {
-  Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-    // TV Material has no progress indicator of its own.
-    CircularProgressIndicator(Modifier.size(16.dp).clearAndSetSemantics {}, color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+val LibraryState.news: SourceNews get() {
+  val (drive, onPcs) = drives.partition { it.downloads.isOnGoogleDrive }
+  val found = onPcs.map { PcShare.pcId(it.share) }.toSet()
+  val names = pcs.filter { it.id in found }.map { it.name.ifBlank { if (pcs.size == 1) "Your PC" else it.host } } + listOf("Google Drive").filter { drive.isNotEmpty() }
+  val problem = error ?: driveProblem ?: skipped.values.flatten().takeIf { it.isNotEmpty() }?.let { "Skipped: ${it.joinToString()}" }
+  return when {
+    // Without a connected Drive that is only a quick look whether there is one.
+    isScanning || isDriveLoading && drive.isNotEmpty() -> SourceNews("Looking for new videos…", isProblem = false, isBusy = true)
+    problem != null -> SourceNews(problem, isProblem = true, isBusy = false)
+    else -> SourceNews(if (names.size < 2) names.joinToString() else "${names.dropLast(1).joinToString()} and ${names.last()}", isProblem = false, isBusy = false)
   }
 }
 
 /** Shown while there is nothing to browse: first scan, or the PC could not be read. */
 @Composable
-private fun HomeMessage(state: LibraryState, onRefresh: () -> Unit, onSettings: () -> Unit, onAddPc: () -> Unit, onDrive: () -> Unit) {
-  Column(Modifier.fillMaxSize().padding(horizontal = EdgeH, vertical = EdgeV), verticalArrangement = Arrangement.Center) {
-    if (state.pcs.isEmpty()) {
-      Text("Where are your videos?", style = MaterialTheme.typography.headlineMedium)
-      Text("Add a PC on this network, or Google Drive. You can add more later in Settings.", Modifier.padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-      val add = remember { FocusRequester() }
-      FocusFirst(add)
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = onAddPc, Modifier.focusRequester(add)) { Text("Add a PC") }
-        OutlinedButton(onClick = onDrive) { Text("Google Drive") }
+private fun HomeMessage(state: LibraryState, actions: HomeActions) {
+  val error = state.error
+  val first = remember { FocusRequester() }
+  val isTv = LocalLayout.current.isTv
+  AmbientBackground(shade = if (state.pcs.isEmpty()) 0.5f else 0.64f)
+  Column(
+    Modifier.fillMaxSize().padding(start = EdgeH, end = EdgeH, top = EdgeTop, bottom = EdgeBottom),
+    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+  ) {
+    when {
+      state.pcs.isEmpty() -> {
+        Words("Where are your videos?", "Add a PC on this network, or Google Drive. You can add more later in Settings.")
+        val tiles: @Composable (Modifier) -> Unit = { size ->
+          Tile(Icons.Pc, "Add a PC", actions.onAddPc, size.focusRequester(first), isMain = true)
+          Tile(Icons.Cloud, "Google Drive", actions.onDrive, size)
+        }
+        if (LocalLayout.current.isNarrow) Column(Modifier.padding(top = 36.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) { tiles(Modifier.fillMaxWidth().height(112.dp)) }
+        else Row(Modifier.padding(top = if (LocalLayout.current.isLow) 20.dp else 40.dp), horizontalArrangement = Arrangement.spacedBy(28.dp)) { tiles(Modifier.size(260.dp, if (LocalLayout.current.isLow) 112.dp else 148.dp)) }
       }
-      return@Column
+      error == null || state.isScanning -> {
+        Waiting()
+        Words("Finding your videos", "Looking on ${state.pcs.joinToString { it.label }}. The first time can take a moment. Google Drive works without waiting for it.", Modifier.padding(top = 30.dp))
+        PillButton("Add Google Drive", actions.onDrive, Modifier.padding(top = 34.dp).focusRequester(first))
+      }
+      else -> {
+        Words("No videos to show", error)
+        val buttons: @Composable () -> Unit = {
+          PillButton("Try again", actions.onRefresh, Modifier.focusRequester(first), isMain = true)
+          PillButton("Settings", actions.onSettings)
+          PillButton("Google Drive", actions.onDrive)
+        }
+        if (LocalLayout.current.isNarrow) Column(Modifier.padding(top = 32.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) { buttons() }
+        else Row(Modifier.padding(top = 36.dp), Arrangement.spacedBy(18.dp)) { buttons() }
+      }
     }
-    val error = state.error
-    if (error == null || state.isScanning) {
-      Text("Finding your videos", style = MaterialTheme.typography.headlineMedium)
-      Scanning("Scanning ${state.pcs.joinToString { it.label }}. The first time can take a moment.", Modifier.padding(top = 10.dp, bottom = 24.dp))
-      // Google Drive works without the PC, so do not make the viewer wait for it.
-      val driveButton = remember { FocusRequester() }
-      FocusFirst(driveButton)
-      OutlinedButton(onClick = onDrive, Modifier.focusRequester(driveButton)) { Text("Google Drive") }
-      return@Column
-    }
-    val retry = remember { FocusRequester() }
-    FocusFirst(retry)
-    Text("No videos to show", style = MaterialTheme.typography.headlineMedium)
-    Text(error, Modifier.widthIn(max = 620.dp).padding(top = 8.dp, bottom = 24.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-      Button(onClick = onRefresh, Modifier.focusRequester(retry)) { Text("Try again") }
-      OutlinedButton(onClick = onSettings) { Text("Settings") }
-      OutlinedButton(onClick = onDrive) { Text("Google Drive") }
+  }
+  // Again whenever other buttons take the place of the selected one.
+  val kind = if (state.pcs.isEmpty()) 0 else if (error == null || state.isScanning) 1 else 2
+  if (isTv) LaunchedEffect(kind) { first.requestFocus() } else FocusFirst(first)
+}
+
+@Composable
+private fun Words(title: String, text: String, modifier: Modifier = Modifier) {
+  Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    Text(title, style = Type.fitting(title, if (LocalLayout.current.isNarrow) Type.Title else Type.Hero), textAlign = TextAlign.Center)
+    Text(text, Modifier.padding(top = 14.dp).widthIn(max = 560.dp), style = Type.balanced(Type.Lead), textAlign = TextAlign.Center)
+  }
+}
+
+@Composable
+private fun Tile(icon: ImageVector, text: String, onClick: () -> Unit, modifier: Modifier, isMain: Boolean = false) {
+  Pressable(onClick, modifier, RoundedCornerShape(28.dp), Panel.Card, isMain = isMain) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Icon(icon, null, Modifier.size(42.dp))
+      Text(text, style = Type.Section)
     }
   }
 }

@@ -3,28 +3,26 @@ package com.tv.shelf.player.player
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.ColorStateList
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.TextView
+import android.widget.ProgressBar
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.annotation.OptIn
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.ComposeView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -43,6 +41,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerView
 import com.tv.shelf.player.app
 import com.tv.shelf.player.data.AllInOne
+import com.tv.shelf.player.data.episodeName
 import com.tv.shelf.player.data.isEpisode
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.data.isOnGoogleDrive
@@ -50,8 +49,12 @@ import com.tv.shelf.player.gdrive.DriveTree
 import com.tv.shelf.player.gdrive.GoogleDrive
 import com.tv.shelf.player.movies.Films
 import com.tv.shelf.player.movies.infoKey
+import com.tv.shelf.player.ui.LocalLayout
+import com.tv.shelf.player.ui.TvShelfPlayerTheme
+import com.tv.shelf.player.ui.currentLayout
 import com.tv.shelf.player.ui.formatTime
 import com.tv.shelf.player.ui.isTv
+import com.tv.shelf.player.ui.nameAndYear
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -59,10 +62,10 @@ import kotlinx.coroutines.launch
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
   private lateinit var playerView: PlayerView
-  private lateinit var titleView: TextView
-  private lateinit var messageView: TextView
-  private lateinit var nextUp: NextUp
-  /** Runs while the panel for the next video is there. */
+  private lateinit var root: FrameLayout
+  private val over = OverFilm()
+  private lateinit var all: AllInOne
+  /** Runs while the next video is announced. */
   private var countdown: Job? = null
   private var nextIndex = 0
   private val tracks by lazy { TrackMemory(getSharedPreferences("tracks", MODE_PRIVATE)) }
@@ -73,15 +76,18 @@ class PlayerActivity : ComponentActivity() {
   private var saver: Job? = null
   private var messageTimer: Job? = null
   private var hasError = false
+  /** Once, for the video the viewer asked to see from the start. */
+  private var isFromStart = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     currentId = savedInstanceState?.getString(EXTRA_VIDEO) ?: intent.getStringExtra(EXTRA_VIDEO).orEmpty()
+    isFromStart = savedInstanceState == null && intent.getBooleanExtra(EXTRA_FROM_START, false)
     val library = app.everything.value
     val video = library.videos.firstOrNull { it.id == currentId }
     // The list is gone if Android restarted the app in the background; Home will load it again.
     if (video == null) return finish()
-    val all = AllInOne(library)
+    all = AllInOne(library)
     val films = Films(all, app.movies.all.value)
     // In a folder with several copies of a film, the next one is no news to somebody who has just seen it.
     queue = films.oneEach(all.queueFor(video).filter { it.id == video.id || films.key(it) != films.key(video) })
@@ -91,13 +97,13 @@ class PlayerActivity : ComponentActivity() {
     if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
     buildViews()
     WindowCompat.setDecorFitsSystemWindows(window, false)
-    WindowInsetsControllerCompat(window, playerView).run {
+    WindowInsetsControllerCompat(window, root).run {
       systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
       hide(WindowInsetsCompat.Type.systemBars())
     }
     onBackPressedDispatcher.addCallback(this) {
       // With a finger the controls go away by a tap, and going back means just that.
-      if (isTv && playerView.isControllerFullyVisible && !hasError) playerView.hideController() else finish()
+      if (isTv && over.isOpen && !hasError) over.close() else finish()
     }
   }
 
@@ -128,6 +134,7 @@ class PlayerActivity : ComponentActivity() {
     saver?.cancel()
     session?.release()
     session = null
+    over.player = null
     playerView.player = null
     player?.release()
     player = null
@@ -151,12 +158,14 @@ class PlayerActivity : ComponentActivity() {
     session = MediaSession.Builder(this, player).build()
     player.addListener(Events(player))
     playerView.player = player
+    over.player = player
 
-    val resumeAt = app.progress[currentId]?.takeIf { it.isResumable }?.positionMs
+    val resumeAt = app.progress[currentId]?.takeIf { it.isResumable && !isFromStart }?.positionMs
+    isFromStart = false
     player.setMediaItems(queue.map(::mediaItem), queue.indexOfFirst { it.id == currentId }.coerceAtLeast(0), resumeAt ?: 0)
     player.prepare()
     player.play()
-    if (resumeAt != null) showMessage("Resumed at ${formatTime(resumeAt)}. Press ⏮ to start over.", RESUME_MESSAGE_MS)
+    if (resumeAt != null) showMessage("Resumed at ${formatTime(resumeAt)}. Press Previous to start over.", RESUME_MESSAGE_MS)
 
     saver = lifecycleScope.launch {
       while (true) {
@@ -196,7 +205,9 @@ class PlayerActivity : ComponentActivity() {
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
       cancelCountdown()
       currentId = mediaItem?.mediaId ?: return
-      titleView.text = mediaItem.mediaMetadata.title
+      val (name, about) = queue.firstOrNull { it.id == currentId }?.let(::describe) ?: return
+      over.name = name
+      over.about = about
     }
 
     override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
@@ -245,7 +256,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onPlayerError(error: PlaybackException) {
       hasError = true
-      playerView.hideController()
+      over.close()
       val isConnection = error.errorCode in 2000..2999
       val needsSignIn = generateSequence<Throwable>(error) { it.cause }.take(20).any { it is GoogleDrive.SignInNeeded }
       val video = queue.firstOrNull { it.id == currentId }
@@ -274,32 +285,57 @@ class PlayerActivity : ComponentActivity() {
         KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> return true.also { if (!isDown) leave() }
         KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_NEXT -> return true.also { if (!isDown) playNext(player) }
       }
-      return nextUp.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+      return super.dispatchKeyEvent(event)
     }
     if (hasError) {
       if (event.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
       if (isOk && isDown && event.repeatCount == 0) tryAgain(player)
       return true
     }
-    if (!playerView.isControllerFullyVisible) {
-      val direction = when (event.keyCode) {
-        KeyEvent.KEYCODE_DPAD_LEFT -> -1
-        KeyEvent.KEYCODE_DPAD_RIGHT -> 1
-        else -> 0
-      }
-      if (direction != 0) {
-        if (isDown) skip(player, direction, event.repeatCount)
-        return true
-      }
-      if (isOk) {
+    if (isMediaKey(event.keyCode)) {
+      if (isDown) onMediaKey(player, event)
+      return true
+    }
+    if (over.isOpen) {
+      if (isDown) over.stay()
+      return super.dispatchKeyEvent(event)
+    }
+    when (event.keyCode) {
+      KeyEvent.KEYCODE_DPAD_LEFT -> if (isDown) skip(player, -1, event.repeatCount)
+      KeyEvent.KEYCODE_DPAD_RIGHT -> if (isDown) skip(player, 1, event.repeatCount)
+      KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> if (isDown) over.open()
+      else -> {
+        if (!isOk) return super.dispatchKeyEvent(event)
         if (isDown && event.repeatCount == 0) {
           if (player.playWhenReady) player.pause() else player.play()
-          playerView.showController()
-        }
-        return true
+          // On letting go. Opened now, the button that gets the focus would take that for a press.
+        } else if (!isDown) over.open()
       }
     }
-    return super.dispatchKeyEvent(event)
+    return true
+  }
+
+  private fun isMediaKey(code: Int) = when (code) {
+    KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK,
+    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> true
+    else -> false
+  }
+
+  private fun onMediaKey(player: ExoPlayer, event: KeyEvent) {
+    // Only skipping goes on while a button is held.
+    when (event.keyCode) {
+      KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> return skip(player, 1, event.repeatCount)
+      KeyEvent.KEYCODE_MEDIA_REWIND -> return skip(player, -1, event.repeatCount)
+    }
+    if (event.repeatCount > 0) return
+    when (event.keyCode) {
+      KeyEvent.KEYCODE_MEDIA_PLAY -> player.play()
+      KeyEvent.KEYCODE_MEDIA_PAUSE -> player.pause()
+      KeyEvent.KEYCODE_MEDIA_NEXT -> player.seekToNextMediaItem()
+      KeyEvent.KEYCODE_MEDIA_PREVIOUS -> player.seekToPrevious()
+      else -> if (player.playWhenReady) player.pause() else player.play()
+    }
+    over.open()
   }
 
   private fun tryAgain(player: ExoPlayer) {
@@ -316,17 +352,17 @@ class PlayerActivity : ComponentActivity() {
       private var hadControls = false
 
       override fun onDown(e: MotionEvent): Boolean {
-        hadControls = playerView.isControllerFullyVisible
+        hadControls = over.isOpen
         return true
       }
 
       override fun onDoubleTap(e: MotionEvent): Boolean {
         val player = player ?: return false
-        val direction = if (e.x < playerView.width / 3f) -1 else if (e.x > playerView.width * 2 / 3f) 1 else return false
+        val direction = if (e.x < root.width / 3f) -1 else if (e.x > root.width * 2 / 3f) 1 else return false
         // With the controls in view the taps may be meant for one of them.
         if (hadControls || hasError || countdown != null) return false
         isSkipTap = true
-        playerView.hideController()
+        over.close()
         skip(player, direction, repeatCount = 0)
         return true
       }
@@ -340,8 +376,9 @@ class PlayerActivity : ComponentActivity() {
       return true
     }
     taps.onTouchEvent(event)
+    if (over.isOpen) over.stay()
     if (isSkipTap) {
-      // The player must not see any of the second tap: under the finger may be one of its buttons or its time bar.
+      // The controls must not see any of the second tap: under the finger may be one of the buttons or the time bar.
       if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) isSkipTap = false
       return true
     }
@@ -352,17 +389,35 @@ class PlayerActivity : ComponentActivity() {
     nextIndex = player.nextMediaItemIndex
     val next = queue.getOrNull(nextIndex) ?: return
     hideMessage()
-    playerView.hideController()
-    playerView.useController = false
-    val title = app.movies.all.value[next.infoKey]?.displayTitle ?: next.title.name
-    nextUp.show(if (next.isEpisode) "Next episode" else "Next video", title, onPlay = { playNext(player) }, onStop = ::leave)
+    over.close()
+    val (name, about) = describe(next)
+    val movies = app.movies.all.value
+    over.secondsLeft = NEXT_SECONDS
+    over.next = Upcoming(
+      if (next.isEpisode) "Next episode" else "Next video", name, about, next, movies[all.showOf(next)?.infoKey ?: next.infoKey]?.backdrop, NEXT_SECONDS,
+      onPlay = { playNext(player) }, onStop = ::leave,
+    )
     countdown = lifecycleScope.launch {
       for (seconds in NEXT_SECONDS downTo 1) {
-        nextUp.count(seconds)
+        over.secondsLeft = seconds
         delay(1_000)
       }
       playNext(player)
     }
+  }
+
+  /** What to call [video], and what it belongs to. */
+  private fun describe(video: Video): Pair<String, String> {
+    val movies = app.movies.all.value
+    val show = all.showOf(video)
+    if (show == null) {
+      val (name, year) = nameAndYear(video, movies[video.infoKey])
+      return name to year.orEmpty()
+    }
+    val episode = show.episodes.first { it.video.id == video.id }
+    val showName = movies[show.infoKey]?.title ?: show.name
+    val place = if (episode.season == 0) "special ${episode.number}" else "season ${episode.season}, episode ${episode.number}"
+    return (video.episodeName ?: "Episode ${episode.number}") to "$showName, $place"
   }
 
   private fun playNext(player: ExoPlayer) {
@@ -377,8 +432,7 @@ class PlayerActivity : ComponentActivity() {
     val running = countdown ?: return
     countdown = null
     running.cancel()
-    nextUp.isVisible = false
-    playerView.useController = true
+    over.next = null
   }
 
   private fun skip(player: ExoPlayer, direction: Int, repeatCount: Int) {
@@ -388,72 +442,69 @@ class PlayerActivity : ComponentActivity() {
     val step = if (repeatCount > 10) SEEK_MS * 3 else SEEK_MS
     val target = (player.currentPosition + direction * step).coerceIn(0, (duration - 1_000).coerceAtLeast(0))
     player.seekTo(target)
-    showMessage("${formatTime(target)} / ${formatTime(duration)}", 1_200)
+    // The controls show the time themselves.
+    if (over.isOpen) over.stay() else showMessage("${formatTime(target)} / ${formatTime(duration)}", 1_200)
   }
 
   private fun showMessage(text: String, durationMs: Long?) {
     messageTimer?.cancel()
-    messageView.text = text
-    messageView.isVisible = true
+    over.message = text
     if (durationMs != null) messageTimer = lifecycleScope.launch {
       delay(durationMs)
-      messageView.isVisible = false
+      over.message = null
     }
   }
 
   private fun hideMessage() {
     messageTimer?.cancel()
-    messageView.isVisible = false
+    over.message = null
   }
 
   private fun buildViews() {
-    fun dp(value: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
     playerView = PlayerView(this).apply {
       keepScreenOn = true
-      setShowSubtitleButton(true)
+      useController = false
       setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-      controllerShowTimeoutMs = 4_000
-      controllerAutoShow = false
-      setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { titleView.visibility = it })
+      findViewById<ProgressBar>(androidx.media3.ui.R.id.exo_buffering)?.indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
+      // It shrinks towards the corner, see moveAside.
+      pivotX = 0f
+      pivotY = 0f
     }
-    titleView = TextView(this).apply {
-      setTextColor(Color.WHITE)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-      setShadowLayer(8f, 0f, 1f, Color.BLACK)
-      visibility = View.GONE
-    }
-    messageView = TextView(this).apply {
-      setTextColor(Color.WHITE)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-      gravity = Gravity.CENTER
-      maxWidth = dp(560)
-      setPadding(dp(20), dp(12), dp(20), dp(12))
-      background = GradientDrawable().apply {
-        setColor(0xE614181B.toInt())
-        cornerRadius = dp(12).toFloat()
+    fun layer(content: @Composable () -> Unit) = ComposeView(this).apply {
+      setContent {
+        TvShelfPlayerTheme { CompositionLocalProvider(LocalLayout provides currentLayout(isTv), content = content) }
       }
-      visibility = View.GONE
-      accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    nextUp = NextUp(this)
-    val root = FrameLayout(this).apply {
+    root = FrameLayout(this).apply {
       setBackgroundColor(Color.BLACK)
-      addView(playerView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-      addView(titleView, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(48), dp(32), dp(48), 0) })
-      addView(messageView, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(80) })
-      addView(nextUp, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply { setMargins(dp(48), 0, dp(48), dp(48)) })
+      val full = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
+      addView(layer { BehindFilm(over) }, full)
+      addView(playerView, full)
+      addView(layer { OverFilmScreen(over, onSkip = { direction, repeatCount -> player?.let { skip(it, direction, repeatCount) } }, onAside = ::moveAside) }, full)
     }
     setContentView(root)
   }
 
+  /** Makes the film step aside for what comes next: 0 fills the screen, 1 is small in the upper right corner. */
+  private fun moveAside(share: Float) {
+    val density = resources.displayMetrics.density
+    val scale = 1 - 0.65f * share
+    playerView.scaleX = scale
+    playerView.scaleY = scale
+    playerView.translationX = share * (root.width * 0.65f - 48 * density)
+    playerView.translationY = share * 36 * density
+  }
+
   companion object {
     private const val EXTRA_VIDEO = "video"
+    private const val EXTRA_FROM_START = "from-start"
     private const val SEEK_MS = 10_000L
     private const val RESUME_MESSAGE_MS = 5_000L
     private const val NEXT_SECONDS = 10
 
-    fun intent(context: Context, video: Video): Intent =
-      // Two quick taps on "Play" must not open two players on top of each other.
-      Intent(context, PlayerActivity::class.java).putExtra(EXTRA_VIDEO, video.id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    fun intent(context: Context, video: Video, isFromStart: Boolean = false): Intent =
+      Intent(context, PlayerActivity::class.java).putExtra(EXTRA_VIDEO, video.id).putExtra(EXTRA_FROM_START, isFromStart)
+        // Two quick taps on "Play" must not open two players on top of each other.
+        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
   }
 }

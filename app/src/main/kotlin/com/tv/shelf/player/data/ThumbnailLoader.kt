@@ -60,6 +60,12 @@ class ThumbnailLoader(private val folder: File, private val drive: GoogleDrive, 
     }
   }
 
+  /** The best still there is already, without reading anything from the video. */
+  suspend fun saved(video: Video): Bitmap? = withContext(Dispatchers.IO) {
+    val key = key(video)
+    BitmapFactory.decodeFile(folder.resolve("$key-large.jpg").path) ?: memory[key] ?: BitmapFactory.decodeFile(folder.resolve("$key.jpg").path)
+  }
+
   private fun frame(video: Video, key: String, width: Int) =
     if (video.share == DriveTree.SHARE) download(video, width) else extract(video, key, width)
 

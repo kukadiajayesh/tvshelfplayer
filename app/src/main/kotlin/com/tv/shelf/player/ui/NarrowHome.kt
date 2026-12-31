@@ -1,0 +1,197 @@
+package com.tv.shelf.player.ui
+
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Icon
+import androidx.tv.material3.Text
+import com.tv.shelf.player.data.Folder
+import com.tv.shelf.player.data.Video
+import com.tv.shelf.player.movies.infoKey
+import kotlinx.coroutines.launch
+
+/** Home on a phone held upright: the newest films to leaf through, and everything else below them. */
+@Composable
+fun NarrowHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
+  val layout = LocalLayout.current
+  val scope = rememberCoroutineScope()
+  val hasMovieInfo = LocalMovies.current.isNotEmpty()
+  val rows = remember(home.movies, layout.columns) { home.movies.chunked(layout.columns) }
+  val keys = home.parts
+  val section by remember(keys) {
+    derivedStateOf {
+      // What fills the middle of the screen counts, or at the end of a short list what is last.
+      val seen = list.layoutInfo.visibleItemsInfo
+      val at = if (!list.canScrollForward && list.canScrollBackward) seen.lastOrNull() else seen.lastOrNull { it.offset <= list.layoutInfo.viewportEndOffset / 3 }
+      when (keys.getOrNull(at?.index ?: 0)) {
+        "series" -> "series"
+        "all", null -> "all"
+        else -> "top"
+      }
+    }
+  }
+  val isScrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 } }
+  fun jump(key: String) = scope.launch { list.animateScrollToItem(keys.indexOf(key), if (key == "top") 0 else -list.layoutInfo.viewportEndOffset / 8) }
+
+  Layered(behind = {
+    Box(Modifier.fillMaxSize().background(Night))
+    LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = 100.dp + layout.safeBottom), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+      item(key = "top") {
+        Column {
+          if (home.featured != null) FilmPager(home, home.featured, actions, (layout.height * 0.64f).coerceIn(380.dp, 600.dp))
+          else Spacer(Modifier.height(EdgeTop))
+          Row(Modifier.padding(start = EdgeH, end = EdgeH, top = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            val news = home.state.news
+            Text(news.text, Modifier.weight(1f), style = Type.Note, color = if (news.isProblem) Alarm else Quiet)
+            if (news.isBusy) Waiting(dot = 6.dp) else RoundButton(Icons.Refresh, "Look for new videos", actions.onRefresh, size = 44.dp)
+          }
+        }
+      }
+      val width = Modifier.width(layout.cardWidth)
+      if (home.started.isNotEmpty()) item(key = "continue") {
+        Shelf("Continue watching", null) {
+          itemsIndexed(home.started, key = { _, it -> it.id }) { _, it -> StartedCard(it, home, { actions.onVideo(it) }, width) }
+        }
+      }
+      if (home.recent.isNotEmpty()) item(key = "recent") {
+        Shelf("Recently added", null) {
+          itemsIndexed(home.recent, key = { _, it -> it.id }) { _, it -> FilmCard(it, home.all, home.films, home.progress, { actions.onFilm(it) }, width) }
+        }
+      }
+      if (home.all.series.isNotEmpty()) item(key = "series") {
+        Shelf("Series", if (home.all.series.size == 1) "1 show" else "${home.all.series.size} shows") {
+          itemsIndexed(home.all.series, key = { _, it -> it.id }) { _, it -> SeriesCard(it, { actions.onSeries(it) }, width) }
+        }
+      }
+      item(key = "all") { ShelfTitle("All movies", if (home.movieCount == 0) "No videos here" else videoCount(home.movieCount)) }
+      itemsIndexed(rows, key = { _, films -> films.first().let { if (it is Folder) it.id else (it as Video).id } }) { _, films ->
+        Row(Modifier.padding(horizontal = EdgeH), horizontalArrangement = Arrangement.spacedBy(layout.gap)) {
+          films.forEach {
+            if (it is Folder) FolderCard(it, { actions.onFolder(it) }, Modifier.weight(1f))
+            else if (it is Video) FilmCard(it, home.all, home.films, home.progress, { actions.onFilm(it) }, Modifier.weight(1f))
+          }
+          repeat(layout.columns - films.size) { Spacer(Modifier.weight(1f)) }
+        }
+      }
+      if (hasMovieInfo) item(key = "credits") { Credits(Modifier.padding(horizontal = EdgeH)) }
+    }
+  }, Modifier.fillMaxSize()) {
+    TopEdge(isScrolled)
+    BottomBar(
+      listOfNotNull(
+        Place("Home", Icons.Home, section == "top") { jump("top") },
+        Place("Series", Icons.Series, section == "series") { jump("series") }.takeIf { home.all.series.isNotEmpty() },
+        Place("Movies", Icons.Film, section == "all") { jump("all") },
+        Place("Search", Icons.Search, false, actions.onSearch),
+        Place("Settings", Icons.Settings, false, actions.onSettings),
+      )
+    )
+  }
+}
+
+/** The pages stay under the finger, go on at the speed they are let go with, and can be caught again on the way. */
+@Composable
+private fun FilmPager(home: HomeContent, featured: Featured, actions: HomeActions, height: Dp) {
+  val pager = rememberPagerState(featured.index) { featured.films.size }
+  val movies = LocalMovies.current
+  val scope = rememberCoroutineScope()
+  LaunchedEffect(pager.settledPage) { featured.films.getOrNull(pager.settledPage)?.let(featured::show) }
+  Box(Modifier.fillMaxWidth().height(height)) {
+    HorizontalPager(pager, Modifier.fillMaxSize(), flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = settling()), key = { featured.films.getOrNull(it)?.id ?: it }) { page ->
+      val film = featured.films.getOrNull(page) ?: return@HorizontalPager
+      val info = movies[film.infoKey]
+      val (name, year) = nameAndYear(film, info)
+      Box(Modifier.fillMaxSize().clickable(null, indication = null, role = Role.Button) { actions.onFilm(film) }.semantics { contentDescription = name }) {
+        val picture = featured.picture(film)
+        if (picture != null) FullPicture(remember(picture) { picture.asImageBitmap() })
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Night.copy(alpha = 0.3f), 0.24f to Color.Transparent, 0.4f to Color.Transparent, 0.82f to Night.copy(alpha = 0.8f), 1f to Night)))
+        Column(Modifier.align(Alignment.BottomCenter).padding(start = 24.dp, end = 24.dp, bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+          Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(name, style = Type.fitting(name, Type.Page), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(year, info?.stars, film.details).joinToString(" · "), Modifier.padding(top = 6.dp), style = Type.Meta, color = Quiet, maxLines = 1)
+          }
+          val left = home.films.progress(film, home.progress)?.takeIf { it.isResumable }?.status()
+          PillButton(if (left != null) "Resume, $left" else "Play", { actions.onVideo(home.best(film)) }, Modifier.padding(top = 18.dp), Icons.Play, isMain = true)
+        }
+      }
+    }
+    if (featured.films.size > 1) Row(Modifier.align(Alignment.BottomCenter).clearAndSetSemantics {}) {
+      repeat(featured.films.size) { index ->
+        val isCurrent = pager.targetPage == index
+        val width by animateDpAsState(if (isCurrent) 22.dp else 7.dp, settling(), label = "dot")
+        Box(Modifier.size(width + 13.dp, 32.dp).clickable(null, indication = null) { scope.launch { pager.animateScrollToPage(index, animationSpec = settling()) } }, contentAlignment = Alignment.Center) {
+          Box(Modifier.size(width, 7.dp).background(Color.White.copy(alpha = if (isCurrent) 1f else 0.5f), CircleShape))
+        }
+      }
+    }
+  }
+}
+
+private class Place(val name: String, val icon: ImageVector, val isCurrent: Boolean, val onClick: () -> Unit)
+
+@Composable
+private fun BoxScope.BottomBar(places: List<Place>) {
+  val spots = remember { mutableStateMapOf<String, Pair<Float, Float>>() }
+  Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp + LocalLayout.current.safeBottom).height(64.dp).panel(Panel.Bar, CircleShape).padding(5.dp)) {
+    places.firstOrNull { it.isCurrent }?.let { spots[it.name] }?.let { (left, width) -> Marker(left, width, isLit = false) }
+    Row {
+      places.forEach { place ->
+        Column(
+          Modifier.width(66.dp).fillMaxHeight()
+            .onPlaced { spots[place.name] = it.positionInParent().x to it.size.width.toFloat() }
+            .clickable(null, indication = null, role = Role.Tab, onClick = place.onClick)
+            .semantics { selected = place.isCurrent },
+          horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        ) {
+          Icon(place.icon, null, Modifier.size(23.dp))
+          Text(place.name, style = Type.Tab)
+        }
+      }
+    }
+  }
+}

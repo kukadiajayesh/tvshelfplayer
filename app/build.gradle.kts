@@ -78,7 +78,6 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.foundation)
-  implementation(libs.androidx.compose.material3) // text fields and spinner; TV Material has none
   implementation(libs.androidx.tv.material)
   implementation(libs.kotlinx.coroutines.android)
 

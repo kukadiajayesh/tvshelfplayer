@@ -3,6 +3,13 @@ package com.tv.shelf.player.data
 /** Whether the name has something like `S01E02` in it. */
 val Video.isEpisode get() = Series.tag.containsMatchIn(title.name)
 
+/** What the episode itself is called, so what follows `S01E02` in the name. Many files do not say. */
+val Video.episodeName: String?
+  get() {
+    val tag = Series.tag.find(title.name) ?: return null
+    return title.name.substring(tag.range.last + 1).replace(Series.yearInName, " ").trim(' ', '-', '.').ifEmpty { null }
+  }
+
 /** One video of a show, with its place in it. */
 data class Episode(val season: Int, val number: Int, val video: Video)
 
@@ -39,6 +46,8 @@ data class Series(val key: String, val name: String, val episodes: List<Episode>
     internal val tag = Regex("""(?:^|\s)(?:S(\d{1,2})E(\d{1,3})|(\d{1,2})x(\d{2,3}))(?!\d)""")
     private val season = Regex("""(?:^|\s)(?:S\d{1,2}|Season \d{1,2})(?!\d).*$""", RegexOption.IGNORE_CASE)
     private val year = Regex("""\s*\(?(?:19|20)\d{2}\)?$""")
+    /** The year of the show, right after the tag. */
+    internal val yearInName = Regex("""^\s*\(?(?:19|20)\d{2}\)?(?=\s|$)""")
 
     /** "Ghosts 2019 S01E01" or "Ghosts S01E01 2019": it tells remakes apart. */
     private val yearNearTag = Regex("""(?:^|\s)\(?((?:19|20)\d{2})\)?\s+(?:S\d{1,2}E|\d{1,2}x\d)|(?:E|x)\d{1,3}\s+\(?((?:19|20)\d{2})\)?(?:\s|$)""")
