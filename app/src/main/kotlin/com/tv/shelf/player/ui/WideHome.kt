@@ -1,6 +1,7 @@
 package com.tv.shelf.player.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -342,9 +343,12 @@ private fun Hero(home: HomeContent, featured: Featured, actions: HomeActions, he
     Column(Modifier.align(Alignment.BottomStart).widthIn(max = 440.dp)) {
       val info = movies[film.infoKey]
       val (name, year) = nameAndYear(film, info)
-      Text(name, style = Type.fitting(name, Type.Hero), maxLines = 2, overflow = TextOverflow.Ellipsis)
-      Text(listOfNotNull(year, info?.stars, home.all.source(film), film.details).joinToString(" · "), Modifier.padding(top = 8.dp), style = Type.Meta, color = Quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      if (!info?.description.isNullOrEmpty() && !layout.isLow) Text(info.description, Modifier.padding(top = 8.dp).widthIn(max = 400.dp), style = Type.Body, maxLines = 3, overflow = TextOverflow.Ellipsis)
+      MorphText(name, Type.fitting(name, Type.Hero), maxLines = 2)
+      MorphText(listOfNotNull(year, info?.stars, home.all.source(film), film.details).joinToString(" · "), Type.Meta, Modifier.padding(top = 8.dp), Quiet)
+      // Too long for that.
+      if (!layout.isLow) AnimatedContent(info?.description.orEmpty(), transitionSpec = { changing() }, contentAlignment = Alignment.BottomStart, label = "description") {
+        if (it.isNotEmpty()) Text(it, Modifier.padding(top = 8.dp).widthIn(max = 400.dp), style = Type.Body, maxLines = 3, overflow = TextOverflow.Ellipsis)
+      }
       Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         val left = home.films.progress(film, home.progress)?.takeIf { it.isResumable }?.status()
         PillButton(if (left != null) "Resume, $left" else "Play", { actions.onVideo(home.best(film)) }, Modifier.focusRequester(first).remembered(focus, "play"), Icons.Play, isMain = true)

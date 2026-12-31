@@ -1,7 +1,13 @@
 package com.tv.shelf.player.ui
 
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
@@ -86,6 +92,11 @@ fun <T> settling(): SpringSpec<T> = if (Look.isMaterial) spring(dampingRatio = 0
 
 /** How shapes change in Material: quickly, and with a bounce. */
 fun <T> bouncing(): SpringSpec<T> = spring(dampingRatio = 0.6f, stiffness = 700f)
+
+/** For words that change where they are: the old ones go at once, the new ones rise a little as they appear. */
+fun changing() = ContentTransform(
+  fadeIn(tween(240, delayMillis = 70)) + slideInVertically(tween(280, delayMillis = 70)) { it / 8 }, fadeOut(tween(110)), sizeTransform = SizeTransform(clip = false),
+)
 
 /** For what a finger has thrown. It may overshoot a little. */
 fun <T> thrown(): SpringSpec<T> = spring(dampingRatio = 0.8f, stiffness = 439f)

@@ -1,5 +1,6 @@
 package com.tv.shelf.player.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,7 +40,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
@@ -50,7 +53,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
@@ -141,7 +143,10 @@ fun NarrowHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
   }
 }
 
-/** The pages stay under the finger, go on at the speed they are let go with, and can be caught again on the way. */
+/**
+ * The pictures stay under the finger, go on at the speed they are let go with, and can be caught again on the way.
+ * What is said about the film does not go along: it stays where it is and changes.
+ */
 @Composable
 private fun FilmPager(home: HomeContent, featured: Featured, actions: HomeActions, height: Dp) {
   val isMaterial = Look.isMaterial
@@ -151,28 +156,45 @@ private fun FilmPager(home: HomeContent, featured: Featured, actions: HomeAction
   LaunchedEffect(pager.settledPage) { featured.films.getOrNull(pager.settledPage)?.let(featured::show) }
   // Not from here: the pager starting to move pauses this, and that would stop it again.
   AutoAdvance(featured, pager.isScrollInProgress) { scope.launch { pager.animateScrollToPage((pager.settledPage + 1) % featured.films.size, animationSpec = settling()) } }
+  // In Material the films are cards, and a little of the next one shows.
+  val start = if (isMaterial) EdgeH else 0.dp
+  val end = if (isMaterial) 56.dp else 0.dp
+  val bottom = if (isMaterial) 32.dp else 0.dp
   Box(Modifier.fillMaxWidth().height(height)) {
     HorizontalPager(
-      pager, Modifier.fillMaxSize().padding(bottom = if (isMaterial) 32.dp else 0.dp),
-      // In Material the films are cards, and a little of the next one shows.
-      contentPadding = PaddingValues(start = if (isMaterial) EdgeH else 0.dp, end = if (isMaterial) 56.dp else 0.dp), pageSpacing = if (isMaterial) 8.dp else 0.dp,
-      flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = settling()), key = { featured.films.getOrNull(it)?.id ?: it }) { page ->
+      pager, Modifier.fillMaxSize().padding(bottom = bottom), contentPadding = PaddingValues(start = start, end = end), pageSpacing = if (isMaterial) 8.dp else 0.dp,
+      flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = settling()), key = { featured.films.getOrNull(it)?.id ?: it },
+    ) { page ->
       val film = featured.films.getOrNull(page) ?: return@HorizontalPager
+      val name = nameAndYear(film, movies[film.infoKey]).first
+      Box(Modifier.fillMaxSize().clip(if (isMaterial) RoundedCornerShape(40.dp) else RectangleShape).clickable(null, indication = null, role = Role.Button) { actions.onFilm(film) }.semantics { contentDescription = name }) {
+        val picture = featured.picture(film)
+        if (picture != null) FullPicture(remember(picture) { picture.asImageBitmap() }, Modifier.graphicsLayer {
+          // Moves slower than the page it is on, as if it were further away.
+          val away = ((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(-1f, 1f)
+          if (isMaterial) {
+            // Beside a card there is more to see, so the picture has to be wider than the card for this.
+            scaleX = 1.24f
+            scaleY = 1.24f
+            translationX = away * size.width * 0.12f
+          } else translationX = away * size.width * 0.35f
+        })
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Night.copy(alpha = 0.3f), 0.24f to Color.Transparent, 0.4f to Color.Transparent, 0.82f to Night.copy(alpha = 0.8f), 1f to Night)))
+      }
+    }
+    // Changes when the next picture has come halfway.
+    val film = featured.films.getOrNull(pager.currentPage)
+    if (film != null) Column(
+      Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = start + 24.dp, end = end + 24.dp, bottom = bottom + 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
       val info = movies[film.infoKey]
       val (name, year) = nameAndYear(film, info)
-      Box(Modifier.fillMaxSize().then(if (isMaterial) Modifier.clip(RoundedCornerShape(40.dp)) else Modifier).clickable(null, indication = null, role = Role.Button) { actions.onFilm(film) }.semantics { contentDescription = name }) {
-        val picture = featured.picture(film)
-        if (picture != null) FullPicture(remember(picture) { picture.asImageBitmap() })
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Night.copy(alpha = 0.3f), 0.24f to Color.Transparent, 0.4f to Color.Transparent, 0.82f to Night.copy(alpha = 0.8f), 1f to Night)))
-        Column(Modifier.align(Alignment.BottomCenter).padding(start = 24.dp, end = 24.dp, bottom = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-          Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(name, style = if (isMaterial) Type.Title else Type.fitting(name, Type.Page), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(year, info?.stars, film.details).joinToString(" · "), Modifier.padding(top = 6.dp), style = Type.Meta, color = Quiet, maxLines = 1)
-          }
-          val left = home.films.progress(film, home.progress)?.takeIf { it.isResumable }?.status()
-          PillButton(if (left != null) "Resume, $left" else "Play", { actions.onVideo(home.best(film)) }, Modifier.padding(top = 18.dp), Icons.Play, isMain = true)
-        }
+      Column(Modifier.clearAndSetSemantics {}) {
+        MorphText(name, if (isMaterial) Type.Title else Type.fitting(name, Type.Page), textAlign = TextAlign.Center, maxLines = 2)
+        MorphText(listOfNotNull(year, info?.stars, film.details).joinToString(" · "), Type.Meta, Modifier.padding(top = 6.dp), Quiet, TextAlign.Center)
       }
+      val left = home.films.progress(film, home.progress)?.takeIf { it.isResumable }?.status()
+      PillButton(if (left != null) "Resume, $left" else "Play", { actions.onVideo(home.best(film)) }, Modifier.padding(top = 18.dp).animateContentSize(settling()), Icons.Play, isMain = true)
     }
     if (featured.films.size > 1) Row(Modifier.align(Alignment.BottomCenter).clearAndSetSemantics {}) {
       repeat(featured.films.size) { index ->
