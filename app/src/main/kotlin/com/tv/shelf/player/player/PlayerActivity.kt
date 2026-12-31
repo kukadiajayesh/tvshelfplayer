@@ -44,7 +44,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
@@ -71,6 +70,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.yield
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -89,6 +89,8 @@ class PlayerActivity : ComponentActivity() {
   private var saver: Job? = null
   private var messageTimer: Job? = null
   private var watcher: Job? = null
+  private var renderers: ChosenRenderers? = null
+  private var restart: Job? = null
   private var skipTimer: Job? = null
   private var lastSkipAt = 0L
   private var hasError = false
@@ -151,6 +153,7 @@ class PlayerActivity : ComponentActivity() {
     saveProgress()
     saver?.cancel()
     watcher?.cancel()
+    restart?.cancel()
     session?.release()
     session = null
     over.player = null
@@ -160,9 +163,8 @@ class PlayerActivity : ComponentActivity() {
   }
 
   private fun startPlayer() {
-    val renderers = SoundRenderers(this)
-    // The TV's own decoders first, then FFmpeg for the audio formats it lacks (often DTS, AC3, TrueHD).
-    renderers.setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON).setEnableDecoderFallback(true)
+    val renderers = ChosenRenderers(this).also { it.decoding = over.decoding }
+    this.renderers = renderers
     val movieAudio = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
     val player = ExoPlayer.Builder(this, renderers)
       .setMediaSourceFactory(DefaultMediaSourceFactory(VideoDataSource.Factory(app.library::open, app.drive)))
@@ -195,7 +197,7 @@ class PlayerActivity : ComponentActivity() {
   }
 
   /** Gets a video going again that stands still for no good reason, see [StuckWatch]. */
-  private suspend fun watch(player: ExoPlayer, sound: SoundRenderers) {
+  private suspend fun watch(player: ExoPlayer, renderers: ChosenRenderers) {
     val stuck = StuckWatch()
     while (true) {
       delay(1_000)
@@ -205,12 +207,36 @@ class PlayerActivity : ComponentActivity() {
       if (attempt == 0) continue
       Log.w("PlayerActivity", "Stuck at ${player.currentPosition}, attempt $attempt")
       // Starting the TV's sound anew did not help, so do without its Dolby decoder.
-      if (attempt > 1) sound.isDecodingAll = true
-      // Keeps the place, but lets go of the decoders and the sound. The TV needs a moment to put its driver to rest.
-      player.stop()
-      delay(600)
-      player.prepare()
+      if (attempt > 1) renderers.isSoundStuck = true
+      startAnew(player)
     }
+  }
+
+  /** Keeps the place, but lets go of the decoders and the sound. The TV needs a moment to put its driver to rest. */
+  private suspend fun startAnew(player: ExoPlayer) {
+    player.stop()
+    delay(600)
+    player.prepare()
+  }
+
+  private fun decodeWith(decoding: Decoding) {
+    val player = player ?: return
+    if (decoding == over.decoding) return
+    over.decoding = decoding
+    renderers?.decoding = decoding
+    restart?.cancel()
+    restart = lifecycleScope.launch {
+      // The player may be in the middle of telling about something.
+      yield()
+      startAnew(player)
+    }
+  }
+
+  /** What the viewer chose does not work for this video. */
+  private fun backToAutomatic() {
+    val chosen = over.decoding.label.lowercase()
+    decodeWith(Decoding.Automatic)
+    showMessage("The $chosen decoder can't play this video. Back to automatic.", 5_000)
   }
 
   private fun mediaItem(video: Video): MediaItem = MediaItem.Builder()
@@ -242,7 +268,10 @@ class PlayerActivity : ComponentActivity() {
   private inner class Events(private val player: ExoPlayer) : Player.Listener {
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
       cancelCountdown()
-      currentId = mediaItem?.mediaId ?: return
+      val id = mediaItem?.mediaId ?: return
+      // Chosen for one video only.
+      if (id != currentId) decodeWith(Decoding.Automatic)
+      currentId = id
       val (name, about) = queue.firstOrNull { it.id == currentId }?.let(::describe) ?: return
       over.name = name
       over.about = about
@@ -292,10 +321,12 @@ class PlayerActivity : ComponentActivity() {
       val unsupported = listOf(C.TRACK_TYPE_VIDEO to "picture", C.TRACK_TYPE_AUDIO to "sound")
         .filter { (type, _) -> tracks.containsType(type) && !tracks.isTypeSupported(type, true) }
         .map { it.second }
-      if (unsupported.isNotEmpty()) showMessage("This device can't play this video's ${unsupported.joinToString(" or ")} format.", 8_000)
+      if (unsupported.isNotEmpty() && over.decoding != Decoding.Automatic) backToAutomatic()
+      else if (unsupported.isNotEmpty()) showMessage("This device can't play this video's ${unsupported.joinToString(" or ")} format.", 8_000)
     }
 
     override fun onPlayerError(error: PlaybackException) {
+      if (over.decoding != Decoding.Automatic && error.errorCode in 4000..4999) return backToAutomatic()
       hasError = true
       over.close()
       val isConnection = error.errorCode in 2000..2999
@@ -583,7 +614,7 @@ class PlayerActivity : ComponentActivity() {
       val full = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
       addView(layer { BehindFilm(over) }, full)
       addView(playerView, full)
-      addView(layer { OverFilmScreen(over, onSkip = { direction, repeatCount -> player?.let { skip(it, direction, repeatCount) } }, onAside = ::moveAside, onSubtitles = ::liftSubtitles, onZoom = ::zoomFilm, still = ::filmShot) }, full)
+      addView(layer { OverFilmScreen(over, onSkip = { direction, repeatCount -> player?.let { skip(it, direction, repeatCount) } }, onDecoding = ::decodeWith, onAside = ::moveAside, onSubtitles = ::liftSubtitles, onZoom = ::zoomFilm, still = ::filmShot) }, full)
     }
     setContentView(root)
   }

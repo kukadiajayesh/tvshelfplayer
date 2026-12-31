@@ -5,9 +5,11 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 
 /**
  * Notices a video that stands still although there is plenty to play. The picture waits for the sound, and the Dolby
@@ -41,10 +43,42 @@ class StuckWatch {
   }
 }
 
-/** Can stop leaving Dolby and the like to the TV, and decode it in the app instead. Takes effect the next time the player is prepared. */
+/** What turns the file into picture and sound. [short] is for a button. */
+enum class Decoding(val label: String, val short: String) {
+  Automatic("Automatic", "Auto"),
+  Hardware("Hardware", "HW"),
+  Software("Software", "SW");
+
+  /** Whether a decoder for the picture may be used. */
+  fun allows(isHardware: Boolean, isSoftware: Boolean) = when (this) {
+    Automatic -> true
+    Hardware -> isHardware
+    Software -> isSoftware
+  }
+}
+
+/** Lets the viewer choose the kind of decoder. Changes take effect the next time the player is prepared. */
 @OptIn(UnstableApi::class)
-class SoundRenderers(context: Context) : DefaultRenderersFactory(context) {
-  @Volatile var isDecodingAll = false
+class ChosenRenderers(context: Context) : DefaultRenderersFactory(context) {
+  @Volatile var decoding = Decoding.Automatic
+  /** No longer leaves Dolby and the like to the TV. */
+  @Volatile var isSoundStuck = false
+  private val isDecodingAll get() = isSoundStuck || decoding == Decoding.Software
+
+  init {
+    // The TV's own decoders first, then FFmpeg for the audio formats it lacks (often DTS, AC3, TrueHD).
+    setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
+    setEnableDecoderFallback(true)
+    setMediaCodecSelector { type, isSecure, isTunneling ->
+      val all = MediaCodecSelector.DEFAULT.getDecoderInfos(type, isSecure, isTunneling)
+      when {
+        MimeTypes.isVideo(type) -> all.filter { decoding.allows(it.hardwareAccelerated, it.softwareOnly) }
+        // Without one of the device's, FFmpeg gets it.
+        decoding == Decoding.Software && MimeTypes.isAudio(type) && FfmpegLibrary.supportsFormat(type) -> emptyList()
+        else -> all
+      }
+    }
+  }
 
   override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink? {
     val sink = super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams) ?: return null

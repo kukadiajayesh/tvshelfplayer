@@ -147,6 +147,7 @@ class OverFilm {
   /** Where the viewer is skipping to, until the player goes there. */
   var skippingTo by mutableStateOf<Long?>(null)
   val size = FilmSize()
+  var decoding by mutableStateOf(Decoding.Automatic)
   /** Where on the screen the controls begin, in pixels from the top. */
   internal var controlsTop by mutableFloatStateOf(0f)
 
@@ -185,7 +186,7 @@ fun BehindFilm(state: OverFilm) {
  * [still] takes a small picture of the film as it is now, if that is possible.
  */
 @Composable
-fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -> Unit, onAside: (Float) -> Unit, onSubtitles: (lift: Float, controlsTop: Float) -> Unit, onZoom: (Float) -> Unit, still: suspend () -> FilmShot?) {
+fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -> Unit, onDecoding: (Decoding) -> Unit, onAside: (Float) -> Unit, onSubtitles: (lift: Float, controlsTop: Float) -> Unit, onZoom: (Float) -> Unit, still: suspend () -> FilmShot?) {
   val aside = animateFloatAsState(if (state.next != null) 1f else 0f, settling(), label = "aside").value
   SideEffect { onAside(aside) }
   // In the corner all of it should be seen.
@@ -213,7 +214,7 @@ fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -
           onClick { toggle(); true }
         }
       )
-      AnimatedVisibility(state.isOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(220))) { Controls(state, player, onSkip) }
+      AnimatedVisibility(state.isOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(220))) { Controls(state, player, onSkip, onDecoding) }
     }
     AnimatedVisibility(state.next != null, enter = fadeIn(tween(300)), exit = fadeOut(tween(120))) {
       // Still there while it fades out.
@@ -274,11 +275,11 @@ private fun BoxScope.Message(text: String?, isBelowButtons: Boolean) {
   }
 }
 
-private enum class PlayerMenu { Subtitles, Sound, Picture }
+private enum class PlayerMenu { Subtitles, Sound, Picture, Decoder }
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit) {
+private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit, onDecoding: (Decoding) -> Unit) {
   val layout = LocalLayout.current
   // Changes with everything the player reports.
   var news by remember { mutableIntStateOf(0) }
@@ -324,6 +325,7 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
       if (texts.isNotEmpty()) Opener(PlayerMenu.Subtitles, Icons.Subtitles, "Subtitles", texts.firstOrNull { it.isSelected }?.short ?: "Off")
       if (sounds.size > 1) Opener(PlayerMenu.Sound, Icons.Sound, "Sound", sounds.firstOrNull { it.isSelected }?.short ?: "")
       Opener(PlayerMenu.Picture, Icons.Picture, "Picture size", state.size.name)
+      Opener(PlayerMenu.Decoder, Icons.Chip, "Decoder", state.decoding.short)
     }
   }
 
@@ -368,7 +370,7 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
       }
     }
     Menu(
-      menu != null, places[menu ?: last] ?: Rect.Zero, title = when (menu ?: last) { PlayerMenu.Subtitles -> "Subtitles"; PlayerMenu.Sound -> "Sound"; PlayerMenu.Picture -> "Picture size" },
+      menu != null, places[menu ?: last] ?: Rect.Zero, title = when (menu ?: last) { PlayerMenu.Subtitles -> "Subtitles"; PlayerMenu.Sound -> "Sound"; PlayerMenu.Picture -> "Picture size"; PlayerMenu.Decoder -> "Decoder" },
       choices = when (menu ?: last) {
         PlayerMenu.Subtitles -> {
           val texts = choices(C.TRACK_TYPE_TEXT)
@@ -378,6 +380,14 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
           }) + texts
         }
         PlayerMenu.Sound -> choices(C.TRACK_TYPE_AUDIO)
+        PlayerMenu.Decoder -> Decoding.entries.map { kind ->
+          val note = when (kind) {
+            Decoding.Automatic -> "The app picks what works"
+            Decoding.Hardware -> "The device's own chip, fast"
+            Decoding.Software -> "Slower. For wrong colors or a broken picture"
+          }
+          Choice(kind.label, note, kind == state.decoding) { onDecoding(kind); close() }
+        }
         PlayerMenu.Picture -> {
           val size = state.size
           // The menu stays open for zooming, which takes a few steps to get right.
