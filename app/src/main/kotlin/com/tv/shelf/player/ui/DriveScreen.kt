@@ -7,6 +7,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,6 +49,30 @@ fun DriveScreen(drive: GoogleDrive, onDone: () -> Unit) {
     drive.refresh()
   }
 
+  MessageSheet {
+    when (val status = state.status) {
+      DriveStatus.Loading -> Message(Icons.Cloud, "Looking for videos", "This can take a moment the first time.", isWaiting = true)
+      DriveStatus.Ready -> {
+        val count = state.drive?.downloads?.videoCount ?: 0
+        Message(
+          Icons.Check, "Google Drive is connected",
+          if (count == 0) "There are no videos in My Drive yet." else "${videoCount(count)} from Google Drive ${if (count == 1) "is" else "are"} on the home screen.", "Done", onDone,
+        )
+      }
+      is DriveStatus.Problem -> Message(Icons.Alert, "Google Drive did not answer", status.message, "Try again", drive::refresh)
+      is DriveStatus.SignedOut -> Message(
+        if (signInProblem != null) Icons.Alert else Icons.Cloud, "Add Google Drive",
+        signInProblem ?: "Its videos appear on the home screen beside the ones from your PCs.", "Sign in with Google",
+        { signIn.launch(IntentSenderRequest.Builder(status.prompt.intentSender).build()) },
+        facts = listOf(Icons.User to "Uses the Google account on this device", Icons.Check to "Can read your files, never change them"),
+      )
+    }
+  }
+}
+
+/** One sheet in the middle, for a [Message]. */
+@Composable
+internal fun MessageSheet(content: @Composable ColumnScope.() -> Unit) {
   AmbientBackground(shade = 0.5f)
   Box(Modifier.fillMaxSize().padding(start = EdgeH, end = EdgeH, top = EdgeTop, bottom = EdgeBottom), contentAlignment = Alignment.Center) {
     // One sheet that grows and shrinks with what it has to say.
@@ -55,30 +80,18 @@ fun DriveScreen(drive: GoogleDrive, onDone: () -> Unit) {
       Modifier.widthIn(max = 560.dp).fillMaxWidth().panel(Panel.Menu, RoundedCornerShape(38.dp)).verticalScroll(rememberScrollState()).animateContentSize(settling()).padding(horizontal = 36.dp, vertical = 34.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      when (val status = state.status) {
-        DriveStatus.Loading -> Message(Icons.Cloud, "Looking for videos", "This can take a moment the first time.", isWaiting = true)
-        DriveStatus.Ready -> {
-          val count = state.drive?.downloads?.videoCount ?: 0
-          Message(
-            Icons.Check, "Google Drive is connected",
-            if (count == 0) "There are no videos in My Drive yet." else "${videoCount(count)} from Google Drive ${if (count == 1) "is" else "are"} on the home screen.", "Done", onDone,
-          )
-        }
-        is DriveStatus.Problem -> Message(Icons.Alert, "Google Drive did not answer", status.message, "Try again", drive::refresh)
-        is DriveStatus.SignedOut -> Message(
-          if (signInProblem != null) Icons.Alert else Icons.Cloud, "Add Google Drive",
-          signInProblem ?: "Its videos appear on the home screen beside the ones from your PCs.", "Sign in with Google",
-          { signIn.launch(IntentSenderRequest.Builder(status.prompt.intentSender).build()) },
-          facts = listOf(Icons.User to "Uses the Google account on this device", Icons.Check to "Can read your files, never change them"),
-        )
-      }
+      content()
     }
   }
   if (LocalLayout.current.isNarrow) BackButton()
 }
 
 @Composable
-private fun Message(icon: ImageVector, title: String, text: String, action: String? = null, onAction: () -> Unit = {}, isWaiting: Boolean = false, facts: List<Pair<ImageVector, String>> = emptyList()) {
+internal fun Message(
+  icon: ImageVector, title: String, text: String, action: String? = null, onAction: () -> Unit = {}, isWaiting: Boolean = false, facts: List<Pair<ImageVector, String>> = emptyList(),
+  /** A second thing to do, below the first. */
+  other: String? = null, onOther: () -> Unit = {},
+) {
   Icon(icon, null, Modifier.size(60.dp))
   Text(title, Modifier.padding(top = 14.dp), style = Type.Title, textAlign = TextAlign.Center)
   Text(text, Modifier.padding(top = 8.dp), style = Type.balanced(Type.Lead), color = Ink.copy(alpha = 0.92f), textAlign = TextAlign.Center)
@@ -106,4 +119,5 @@ private fun Message(icon: ImageVector, title: String, text: String, action: Stri
       PillButton(action, onAction, Modifier.padding(top = 28.dp).widthIn(min = 280.dp).focusRequester(button), isMain = true, height = 54.dp)
     }
   }
+  if (other != null) PillButton(other, onOther, Modifier.padding(top = 12.dp).widthIn(min = 280.dp), height = 54.dp)
 }

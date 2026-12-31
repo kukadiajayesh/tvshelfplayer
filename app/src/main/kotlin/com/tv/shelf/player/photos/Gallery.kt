@@ -23,16 +23,24 @@ import kotlinx.coroutines.withContext
 /** [silent] has the names of the PCs that did not answer, and [refused] what did not let the app in. */
 data class GalleryState(val albums: List<Album> = emptyList(), val isLooking: Boolean = false, val silent: List<String> = emptyList(), val refused: List<String> = emptyList())
 
-/** All albums of all PCs. Only looked for once the viewer opens the gallery, and not again for a while. */
-class Gallery(private val library: LibraryRepository, private val scope: CoroutineScope, cache: File) {
+/** All albums of all PCs, and what was picked from Google Photos. The PCs are only looked for once the viewer opens the gallery, and not again for a while. */
+class Gallery(private val library: LibraryRepository, val google: GooglePhotos, private val scope: CoroutineScope, cache: File) {
   private val mutableState = MutableStateFlow(GalleryState())
   val state: StateFlow<GalleryState> = mutableState
-  val loader = PhotoLoader(cache) { photo -> library.read(photo.share, photo.path, LARGEST) }
+  val loader = PhotoLoader(cache) { photo ->
+    if (photo.share == PICKED_SHARE) withContext(Dispatchers.IO) { File(photo.path).readBytes() } else library.read(photo.share, photo.path, LARGEST)
+  }
   private var look: Job? = null
   private var lookedAt = 0L
   private var restMs = STALE_MS
   /** The PCs as they were when it last looked. Another password or address may change everything. */
   private var lookedOn = emptyList<PcConfig>()
+
+  init {
+    scope.launch {
+      google.album.collect { picked -> mutableState.update { s -> s.copy(albums = sorted(s.albums.filter { it.share != PICKED_SHARE } + listOfNotNull(picked))) } }
+    }
+  }
 
   fun refreshIfStale() {
     if (library.state.value.pcs != lookedOn) refresh(isAsked = false)
@@ -46,7 +54,7 @@ class Gallery(private val library: LibraryRepository, private val scope: Corouti
     lookedOn = library.state.value.pcs
     val ids = lookedOn.map { it.id }.toSet()
     // Marked right away, so nobody takes the moment before it starts for the end.
-    mutableState.update { s -> s.copy(isLooking = true, silent = emptyList(), refused = emptyList(), albums = s.albums.filter { library.pcOf(it.share) in ids }) }
+    mutableState.update { s -> s.copy(isLooking = true, silent = emptyList(), refused = emptyList(), albums = s.albums.filter { it.share == PICKED_SHARE || library.pcOf(it.share) in ids }) }
     look = scope.launch {
       withContext(Dispatchers.IO) { loader.tidy() }
       val answered = coroutineScope {

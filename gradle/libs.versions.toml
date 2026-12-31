@@ -17,6 +17,7 @@ playServicesAuth = "21.5.1"
 libtorrent4j = "2.1.0-39"
 junit = "4.13.2"
 json = "20240303"
+zxing = "3.3.3"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidxCore" }
@@ -35,6 +36,7 @@ smbj-rpc = { module = "com.rapid7.client:dcerpc", version.ref = "smbjRpc" }
 slf4j-nop = { module = "org.slf4j:slf4j-nop", version.ref = "slf4j" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 play-services-auth = { module = "com.google.android.gms:play-services-auth", version.ref = "playServicesAuth" }
+zxing = { module = "com.google.zxing:core", version.ref = "zxing" }
 libtorrent4j = { module = "org.libtorrent4j:libtorrent4j", version.ref = "libtorrent4j" }
 libtorrent4j-arm = { module = "org.libtorrent4j:libtorrent4j-android-arm", version.ref = "libtorrent4j" }
 libtorrent4j-arm64 = { module = "org.libtorrent4j:libtorrent4j-android-arm64", version.ref = "libtorrent4j" }

@@ -8,9 +8,12 @@ import com.tv.shelf.player.smb.apiStatus
 import java.io.IOException
 import java.io.InterruptedIOException
 
-data class Photo(val share: String, val path: String, val sizeBytes: Long, val modifiedMillis: Long) {
+/** What stands for the share of a photo that was picked from Google Photos and is on this device. */
+const val PICKED_SHARE = "gphotos:"
+
+data class Photo(val share: String, val path: String, val sizeBytes: Long, val modifiedMillis: Long, private val title: String? = null) {
   val id get() = "$share\\$path"
-  val name get() = path.substringAfterLast('\\')
+  val name get() = title ?: path.substringAfterLast('\\')
 }
 
 /** The photos right in one folder, the newest first. */

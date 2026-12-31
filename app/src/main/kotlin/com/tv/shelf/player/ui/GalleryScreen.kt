@@ -73,6 +73,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.Text
 import com.tv.shelf.player.app
 import com.tv.shelf.player.photos.Album
+import com.tv.shelf.player.photos.PICKED_SHARE
 import com.tv.shelf.player.photos.Photo
 import java.text.DateFormat
 import java.util.Date
@@ -90,7 +91,7 @@ private fun rememberPhoto(photo: Photo): Bitmap? {
 
 /** All albums: every folder with photos in it, on any PC. */
 @Composable
-fun GalleryScreen(onAlbum: (Album) -> Unit) {
+fun GalleryScreen(onAlbum: (Album) -> Unit, onGoogle: () -> Unit) {
   val gallery = LocalContext.current.app.gallery
   val state by gallery.state.collectAsStateWithLifecycle()
   val layout = LocalLayout.current
@@ -122,7 +123,8 @@ fun GalleryScreen(onAlbum: (Album) -> Unit) {
             Text("Photos", style = Type.Page)
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
               if (state.isLooking) Waiting(dot = 7.dp)
-              RoundButton(Icons.Refresh, "Look for new photos", { gallery.refresh() }, Modifier.focusRequester(button))
+              if (!layout.isNarrow) PillButton("Google Photos", onGoogle, Modifier.focusRequester(button), icon = Icons.Cloud)
+              RoundButton(Icons.Refresh, "Look for new photos", { gallery.refresh() })
             }
           }
           val note = when {
@@ -134,11 +136,12 @@ fun GalleryScreen(onAlbum: (Album) -> Unit) {
           if (note != null) Text(note, Modifier.padding(top = 4.dp), style = Type.Body, color = Quiet)
           if (state.silent.isNotEmpty()) Text("${state.silent.joinToString(" and ")} did not answer. Check that the PC is awake and on the same network.", Modifier.padding(top = 4.dp), style = Type.Body, color = Alarm)
           if (state.refused.isNotEmpty()) Text("${state.refused.joinToString(" and ")} did not let the app in. Check the password in Settings, and what is shared on the PC.", Modifier.padding(top = 4.dp), style = Type.Body, color = Alarm)
+          if (layout.isNarrow) PillButton("Google Photos", onGoogle, Modifier.padding(top = 12.dp).focusRequester(button), icon = Icons.Cloud, height = 44.dp)
         }
       }
       itemsIndexed(state.albums, key = { _, it -> it.id }) { _, album ->
         PictureCard(
-          album.name, if (several) "${photoCount(album.photos.size)} · ${album.place.substringBefore('\\')}" else photoCount(album.photos.size),
+          album.name, if (several && album.share != PICKED_SHARE) "${photoCount(album.photos.size)} · ${album.place.substringBefore('\\')}" else photoCount(album.photos.size),
           rememberPhoto(album.photos.first()), { last = album.id; onAlbum(album) }, if (album.id == start?.id) Modifier.focusRequester(first) else Modifier, isStack = true,
         )
       }
@@ -183,7 +186,7 @@ fun AlbumScreen(album: Album) {
       item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
         Column(Modifier.padding(bottom = 8.dp)) {
           Text(album.name, style = Type.fitting(album.name, Type.Page), maxLines = 2, overflow = TextOverflow.Ellipsis)
-          Text(breakable("${photoCount(album.photos.size)}, in ${album.place}"), Modifier.padding(top = 4.dp), style = Type.Note, color = Quiet)
+          Text(if (album.share == PICKED_SHARE) photoCount(album.photos.size) else breakable("${photoCount(album.photos.size)}, in ${album.place}"), Modifier.padding(top = 4.dp), style = Type.Note, color = Quiet)
         }
       }
       itemsIndexed(album.photos, key = { _, it -> it.id }) { index, photo ->

@@ -90,7 +90,8 @@ dependencies {
   implementation(libs.smbj.rpc)
   implementation(libs.slf4j.nop)
 
-  implementation(libs.play.services.auth) // Google Drive sign-in
+  implementation(libs.play.services.auth) // Google sign-in, for Drive and Photos
+  implementation(libs.zxing) // The QR code for picking photos on a phone
 
   // Torrents. The engine itself is native code, here for the processors of TVs and phones.
   implementation(libs.libtorrent4j)

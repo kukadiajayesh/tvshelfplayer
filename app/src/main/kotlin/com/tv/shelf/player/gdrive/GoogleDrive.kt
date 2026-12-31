@@ -5,26 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.edit
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
-import com.google.android.gms.auth.api.identity.ClearTokenRequest
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.ApiException
-import com.google.android.gms.common.api.CommonStatusCodes
-import com.google.android.gms.common.api.Scope
-import com.google.android.gms.tasks.Task
-import com.google.android.gms.tasks.Tasks
 import android.os.SystemClock
 import com.tv.shelf.player.data.Drive
 import com.tv.shelf.player.data.SavedLibrary
 import com.tv.shelf.player.data.Video
 import java.io.IOException
-import java.io.InterruptedIOException
-import java.net.HttpURLConnection
-import java.net.URL
 import java.time.Instant
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -54,7 +40,7 @@ data class DriveState(val drive: Drive? = null, val status: DriveStatus = DriveS
  * Google Play services keeps the sign-in; the app itself stores no token.
  */
 class GoogleDrive(context: Context, private val saved: SavedLibrary, private val scope: CoroutineScope) {
-  private val client = Identity.getAuthorizationClient(context)
+  private val google = GoogleAccess(context, READ_ONLY, "Google Drive")
   private val mutableState = MutableStateFlow(DriveState(saved.load(OWNER).firstOrNull()))
   val state: StateFlow<DriveState> = mutableState
   private val prefs = context.getSharedPreferences("google-drive", Context.MODE_PRIVATE)
@@ -85,7 +71,7 @@ class GoogleDrive(context: Context, private val saved: SavedLibrary, private val
       } catch (e: IOException) {
         // A newer refresh interrupts this one; that is not a problem to show.
         ensureActive()
-        mutableState.update { it.copy(status = DriveStatus.Problem(explain(e))) }
+        mutableState.update { it.copy(status = DriveStatus.Problem(google.explain(e))) }
       } catch (e: JSONException) {
         ensureActive()
         mutableState.update { it.copy(status = DriveStatus.Problem("Google Drive sent an answer this app does not understand.")) }
@@ -93,37 +79,10 @@ class GoogleDrive(context: Context, private val saved: SavedLibrary, private val
     }
   }
 
-  /** Call with what Google's sign-in screen returned. Null when it worked, or else what went wrong. */
-  fun signInProblem(data: Intent?): String? = if (data == null) CANCELLED else try {
-    client.getAuthorizationResultFromIntent(data)
-    null
-  } catch (e: ApiException) {
-    if (e.statusCode == CommonStatusCodes.CANCELED) CANCELLED else explain(IOException(e))
-  }
-
-  /** A valid access token. Blocks. */
-  fun token(): String {
-    val result = await(client.authorize(AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(READ_ONLY))).build()))
-    if (result.hasResolution()) throw SignInNeeded(result.pendingIntent ?: throw IOException("Google returned no sign-in screen"))
-    return result.accessToken ?: throw IOException("Google returned no access token")
-  }
-
-  /** Makes the next [token] a new one, after Google turned [token] down. Blocks. */
-  fun forget(token: String) {
-    await(client.clearToken(ClearTokenRequest.builder().setToken(token).build()))
-  }
-
-  /** Runs [request] with a token, and once more with a new token if Google says the first has expired. Blocks. */
-  fun <T> withToken(isExpired: (IOException) -> Boolean, request: (String) -> T): T {
-    val token = token()
-    return try {
-      request(token)
-    } catch (e: IOException) {
-      if (!isExpired(e)) throw e
-      forget(token)
-      request(token())
-    }
-  }
+  fun signInProblem(data: Intent?): String? = google.signInProblem(data)
+  fun token(): String = google.token()
+  fun forget(token: String) = google.forget(token)
+  fun <T> withToken(isExpired: (IOException) -> Boolean, request: (String) -> T): T = google.withToken(isExpired, request)
 
   /** Null when Drive has no still for the video. Blocks. */
   fun thumbnail(video: Video, width: Int): ByteArray? {
@@ -165,58 +124,14 @@ class GoogleDrive(context: Context, private val saved: SavedLibrary, private val
     thumbnailUrl = optString("thumbnailLink").ifEmpty { null },
   )
 
-  private fun get(url: String): ByteArray = withToken({ it is HttpError && it.status == 401 }) { token ->
-    val connection = URL(url).openConnection() as HttpURLConnection
-    try {
-      connection.connectTimeout = TIMEOUT_MS
-      connection.readTimeout = TIMEOUT_MS
-      connection.setRequestProperty("Authorization", "Bearer $token")
-      if (connection.responseCode != 200) {
-        throw HttpError(connection.responseCode, connection.errorStream?.use { it.readBytes().decodeToString() }.orEmpty())
-      }
-      connection.inputStream.use { it.readBytes() }
-    } finally {
-      connection.disconnect()
-    }
-  }
-
-  private fun <T> await(task: Task<T>): T = try {
-    Tasks.await(task, 30, TimeUnit.SECONDS)
-  } catch (e: ExecutionException) {
-    throw IOException(e.cause ?: e)
-  } catch (e: TimeoutException) {
-    throw IOException(e)
-  } catch (e: InterruptedException) {
-    // Players and screens stop a load this way; it is not a failure.
-    Thread.currentThread().interrupt()
-    throw InterruptedIOException().also { it.initCause(e) }
-  }
-
-  private fun explain(e: IOException): String {
-    val api = e.cause as? ApiException
-    return when {
-      e is HttpError && ("accessNotConfigured" in e.body || "SERVICE_DISABLED" in e.body) ->
-        "The Google Drive API is not turned on in this app's Google Cloud project."
-      e is HttpError -> "Google Drive answered with an error (${e.status})."
-      api?.statusCode == CommonStatusCodes.DEVELOPER_ERROR ->
-        "Google does not recognise this app yet. Register its package name and signing key in Google Cloud."
-      api?.statusCode == CommonStatusCodes.NETWORK_ERROR -> "Can't reach Google. Check the internet connection."
-      api != null -> "Google sign-in failed on this device (code ${api.statusCode})."
-      else -> "Can't reach Google Drive. Check the internet connection."
-    }
-  }
-
-  class SignInNeeded(val prompt: PendingIntent) : IOException("Not signed in to Google Drive")
-  private class HttpError(val status: Int, val body: String) : IOException("HTTP $status")
+  private fun get(url: String): ByteArray = google.fetch(url)
 
   companion object {
     private const val OWNER = "google-drive"
     private const val CONNECTED = "connected"
     private const val STALE_MS = 5 * 60_000L
-    private const val CANCELLED = "Sign-in was cancelled, or Google does not recognise this app yet."
     private const val FILES = "https://www.googleapis.com/drive/v3/files"
     private const val READ_ONLY = "https://www.googleapis.com/auth/drive.readonly"
-    private const val TIMEOUT_MS = 20_000
 
     fun mediaUri(path: String): Uri =
       Uri.parse(FILES).buildUpon().appendPath(DriveTree.fileId(path)).appendQueryParameter("alt", "media").build()

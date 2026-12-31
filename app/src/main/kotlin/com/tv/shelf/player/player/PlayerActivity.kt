@@ -56,7 +56,7 @@ import com.tv.shelf.player.data.episodeName
 import com.tv.shelf.player.data.isEpisode
 import com.tv.shelf.player.data.isOnGoogleDrive
 import com.tv.shelf.player.gdrive.DriveTree
-import com.tv.shelf.player.gdrive.GoogleDrive
+import com.tv.shelf.player.gdrive.SignInNeeded
 import com.tv.shelf.player.movies.Films
 import com.tv.shelf.player.movies.infoKey
 import com.tv.shelf.player.torrent.TorrentException
@@ -351,7 +351,7 @@ class PlayerActivity : ComponentActivity() {
       hasError = true
       over.close()
       val isConnection = error.errorCode in 2000..2999
-      val needsSignIn = generateSequence<Throwable>(error) { it.cause }.take(20).any { it is GoogleDrive.SignInNeeded }
+      val needsSignIn = generateSequence<Throwable>(error) { it.cause }.take(20).any { it is SignInNeeded }
       val video = queue.firstOrNull { it.id == currentId }
       val hasDriveCopy = isConnection && video?.isOnGoogleDrive == false && AllInOne(app.everything.value).copyOf(video) != null
       if (hasDriveCopy) app.library.markUnreachable(video)

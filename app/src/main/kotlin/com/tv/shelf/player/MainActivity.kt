@@ -52,6 +52,7 @@ import com.tv.shelf.player.ui.DriveScreen
 import com.tv.shelf.player.ui.FilmScreen
 import com.tv.shelf.player.ui.FolderScreen
 import com.tv.shelf.player.ui.GalleryScreen
+import com.tv.shelf.player.ui.GooglePhotosScreen
 import com.tv.shelf.player.ui.HomeActions
 import com.tv.shelf.player.ui.HomeScreen
 import com.tv.shelf.player.ui.LocalAmbience
@@ -143,6 +144,7 @@ private const val DRIVE = "drive"
 private const val PLAYER = "player"
 private const val TORRENT = "torrent"
 private const val GALLERY = "gallery"
+private const val GOOGLE_PHOTOS = "google-photos"
 /** Followed by the id of an album. */
 private const val ALBUM = "album:"
 /** Followed by the id of the video to play. */
@@ -244,7 +246,8 @@ private fun Screens() {
         SettingsScreen(state, drive, onPc = { open(PC + it.id) }, onAdd = { open(NEW_PC) }, onDrive = { open(DRIVE) }, player = usualPlayer?.label ?: APP_NAME, onPlayer = { open(PLAYER) })
       }
       NEW_PC -> ConnectionScreen(PcConfig(), { library.connect(it, isNew = true) }, onRemove = null, onDone = ::back)
-      GALLERY -> GalleryScreen { open(ALBUM + it.id) }
+      GALLERY -> GalleryScreen(onAlbum = { open(ALBUM + it.id) }, onGoogle = { open(GOOGLE_PHOTOS) })
+      GOOGLE_PHOTOS -> GooglePhotosScreen(context.app.gallery.google, onDone = ::back)
       TORRENT -> TorrentScreen(progress) { context.startActivity(PlayerActivity.intent(context, it)) }
       DRIVE -> DriveScreen(context.app.drive, onDone = ::back)
       PLAYER -> PlayersScreen("Video player", "Movies, episodes and clips open in the one you choose.", players, usualPlayer) {

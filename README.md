@@ -18,7 +18,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 - **Deletes** videos and folders on a PC, after asking.
 - **Plays torrents** while they are still downloading, from a magnet link or a `.torrent` file, or keeps them on a list to watch later.
 - **Plays in other apps** such as VLC, if you prefer.
-- **Shows your photos** from the PCs as albums, with a slideshow.
+- **Shows your photos** from the PCs as albums, with a slideshow, and the ones you pick from Google Photos.
 
 ### The player
 
@@ -79,9 +79,11 @@ Copy `connection.properties.example` to `connection.properties` and fill in what
 > [!WARNING]
 > Everything in this file ends up inside the app. Do not give that APK to anybody else.
 
-### Optional: Google Drive
+### Optional: Google Drive and Google Photos
 
 Signing in needs a Google Cloud project of your own, with the Drive API turned on and an Android OAuth client for the package `com.tv.shelf.player` and the fingerprint of your signing key. The app asks for read-only access.
+
+For Google Photos, also turn on the **Google Photos Picker API** in the same project. Google does not let apps look through somebody's photos or albums any more. You pick photos in Google Photos instead, on a TV by scanning a code with your phone, and the app copies those to the device: up to 500 at a time.
 
 ## Good to know
 
@@ -101,8 +103,8 @@ Kotlin and Jetpack Compose, with Media3 for playing, smbj for Windows file shari
 | `player` | The player, and playing in other apps |
 | `data` | The library, films and series, progress, settings |
 | `smb` | Reading and deleting files on a PC |
-| `gdrive` | Google Drive |
-| `photos` | The photo gallery |
+| `gdrive` | Google sign-in and Google Drive |
+| `photos` | The photo gallery and Google Photos |
 | `movies` | TMDB, Gemini and search |
 | `torrent` | Downloading and reading torrents |
 
