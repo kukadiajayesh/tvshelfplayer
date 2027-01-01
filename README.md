@@ -66,6 +66,42 @@ Then open **Settings > Add a PC** in the app and enter the address and your Wind
 
 Use the release build for watching. Debug builds are noticeably slower on a TV.
 
+### Releases
+
+Publishing a release on GitHub builds the app from its tag and adds two APKs to it, which takes a few minutes:
+
+| File | For |
+|---|---|
+| `TvShelfPlayer-<tag>-tv.apk` | TVs, and older 32-bit phones |
+| `TvShelfPlayer-<tag>-mobile.apk` | Phones and tablets. Smaller, for 64-bit ARM only |
+
+Both are the same app, without any of the settings below. Raise `versionCode` and `versionName` in `app/build.gradle.kts` before a release.
+
+#### The signing key
+
+Releases are signed with the key in `release.jks`. The file is in Git, its password is not. Put the password into `signing.properties` in the folder of the project, which Git ignores:
+
+```properties
+password=the password
+```
+
+From then on `assembleRelease` signs with that key on your computer too. Without the file it uses your debug key. GitHub needs the password once, as a secret:
+
+```bash
+sed -n 's/^password=//p' signing.properties | tr -d '\n' | gh secret set RELEASE_KEYSTORE_PASSWORD
+```
+
+> [!IMPORTANT]
+> Keep the password somewhere safe, such as in a password manager, and never put it into Git: with it, anybody can sign apps as you. Without it you can no longer update the app on your devices.
+
+Android only updates an app that is signed with the same key. After a change of key, uninstall the app on each device first, which also removes its settings there.
+
+For a fork, delete `release.jks` and make your own, with a long random password:
+
+```bash
+keytool -genkeypair -keystore release.jks -alias release -keyalg RSA -keysize 4096 -validity 10950 -dname "CN=TvShelfPlayer"
+```
+
 ### Optional: build in your settings
 
 Copy `connection.properties.example` to `connection.properties` and fill in what you need. Git ignores that file.
@@ -95,7 +131,7 @@ For Google Photos, also turn on the **Google Photos Picker API** in the same pro
 - **Glass** comes in two kinds, in **Settings > Kind of glass**: frosted, which blurs what is behind a panel, and liquid, which is clearer and bends it deep into the edges. Frosted glass needs Android 12, liquid glass Android 13. Devices that advise against it, as many TVs do, get solid panels. **Settings > Glass effects** turns it on anyway.
 - **Editing videos** happens on your device, which reads from the PC and writes back to it, and needs no room for that. Splitting, extracting AAC sound and joining parts of the same video only copy, which is quick and loses nothing. Whatever needs a new picture can take as long as the video is, or longer, on a TV above all. Only the first sound track is kept, no subtitles from inside the video, and HDR becomes a normal picture.
 - **The software decoder** is slow. Use it for videos with wrong colors or a broken picture.
-- The release build is signed with the debug key. Replace it before publishing the app.
+- Without a [signing key](#the-signing-key) of your own, the release build is signed with the debug key.
 
 ## Development
 

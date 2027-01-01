@@ -23,6 +23,9 @@ val connection: Map<String, String> = readProperties("connection.properties").le
 fun javaString(key: String): String =
   "\"" + connection[key].orEmpty().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
+// Optional: the password of release.jks, the key that signs the release build. See the README.
+val signingPassword: String? = readProperties("signing.properties")["password"]
+
 android {
   namespace = "com.tv.shelf.player"
   compileSdk = 36
@@ -34,6 +37,9 @@ android {
     versionCode = 1
     versionName = "1.0"
 
+    // Only the native code for these processors, such as -Pabis=arm64-v8a. Without it, for all of them.
+    providers.gradleProperty("abis").orNull?.let { ndk.abiFilters += it.split(",") }
+
     buildConfigField("String", "PC_HOST", javaString("host"))
     buildConfigField("String", "PC_USERNAME", javaString("username"))
     buildConfigField("String", "PC_PASSWORD", javaString("password"))
@@ -42,11 +48,20 @@ android {
     buildConfigField("String", "TMDB_TOKEN", javaString("tmdb_token"))
   }
 
+  signingConfigs {
+    if (!signingPassword.isNullOrEmpty()) create("release") {
+      storeFile = rootProject.file("release.jks")
+      storePassword = signingPassword
+      keyAlias = "release"
+      keyPassword = signingPassword
+    }
+  }
+
   buildTypes {
     release {
       isMinifyEnabled = false
-      // Sideload-only app: the debug key is enough. Replace it before any store release.
-      signingConfig = signingConfigs.getByName("debug")
+      // Without a signing.properties, the debug key is enough to install the app on your own devices.
+      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
     }
   }
 

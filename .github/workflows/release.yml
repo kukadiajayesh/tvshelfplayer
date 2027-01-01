@@ -1,0 +1,54 @@
+name: Release APKs
+
+# Publishing a release on GitHub builds the app from its tag and adds two APKs to it.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  apks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # The key itself is in release.jks. Without its password Gradle would sign with a new
+      # debug key on every run, and Android refuses to update an app signed with another key.
+      - name: Add the password of the signing key
+        env:
+          PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$PASSWORD" ]; then
+            echo "::error::The secret RELEASE_KEYSTORE_PASSWORD is missing. See \"Releases\" in README.md."
+            exit 1
+          fi
+          printf 'password=%s\n' "$PASSWORD" > signing.properties
+
+      # Many TVs run 32-bit Android, even on 64-bit processors. Phones are 64-bit.
+      - name: Build
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          mkdir apks
+          build() {
+            ./gradlew :app:assembleRelease -Pabis="$2"
+            cp app/build/outputs/apk/release/app-release.apk "apks/TvShelfPlayer-${TAG//\//-}-$1.apk"
+          }
+          build tv armeabi-v7a,arm64-v8a
+          build mobile arm64-v8a
+
+      - name: Add the APKs to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" apks/*.apk --clobber --repo "$GITHUB_REPOSITORY"
