@@ -182,6 +182,8 @@ class PlayerActivity : ComponentActivity() {
       .setHandleAudioBecomingNoisy(true)
       .setSeekBackIncrementMs(SEEK_MS)
       .setSeekForwardIncrementMs(SEEK_MS)
+      // A TCL TV refuses to follow the frame rate of a film, and Android then keeps asking. The controls were seen to freeze there.
+      .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
       // The next video is announced first, but one song simply follows the other.
       .setPauseAtEndOfMediaItems(!over.isSound)
       .build()
