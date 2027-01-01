@@ -1,3 +1,5 @@
+import groovy.json.JsonSlurper
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
@@ -26,6 +28,19 @@ fun javaString(key: String): String =
 // Optional: the password of release.jks, the key that signs the release build. See the README.
 val signingPassword: String? = readProperties("signing.properties")["password"]
 
+// Optional: the Firebase project for the viewer's account, as the Firebase console hands it out. See the README.
+val firebase: Map<String, String> = providers.fileContents(layout.projectDirectory.file("google-services.json")).asText.orNull?.let { text ->
+  val all = JsonSlurper().parseText(text) as Map<*, *>
+  fun Any?.at(name: String): Any? = (this as? Map<*, *>)?.get(name)
+  val app = (all["client"] as? List<*>)?.firstOrNull { it.at("client_info").at("android_client_info").at("package_name") == "com.tv.shelf.player" }
+    ?: error("app/google-services.json is not for the app com.tv.shelf.player")
+  mapOf(
+    "app" to app.at("client_info").at("mobilesdk_app_id").toString(),
+    "key" to (app.at("api_key") as List<*>).first().at("current_key").toString(),
+    "project" to all["project_info"].at("project_id").toString(),
+  )
+}.orEmpty()
+
 android {
   namespace = "com.tv.shelf.player"
   compileSdk = 36
@@ -46,6 +61,9 @@ android {
     buildConfigField("String", "PC_SHARES", javaString("shares"))
     buildConfigField("String", "GEMINI_KEY", javaString("gemini_key"))
     buildConfigField("String", "TMDB_TOKEN", javaString("tmdb_token"))
+    buildConfigField("String", "FIREBASE_APP", "\"${firebase["app"].orEmpty()}\"")
+    buildConfigField("String", "FIREBASE_KEY", "\"${firebase["key"].orEmpty()}\"")
+    buildConfigField("String", "FIREBASE_PROJECT", "\"${firebase["project"].orEmpty()}\"")
   }
 
   signingConfigs {
@@ -110,6 +128,11 @@ dependencies {
   implementation(libs.slf4j.nop)
 
   implementation(libs.play.services.auth) // Google sign-in, for Drive and Photos
+  // The viewer's account: signing in, and the database behind it.
+  implementation(platform(libs.firebase.bom))
+  implementation(libs.firebase.auth)
+  implementation(libs.firebase.firestore)
+  implementation(libs.kotlinx.coroutines.play.services)
   implementation(libs.zxing) // The QR code for picking photos on a phone
 
   // Torrents. The engine itself is native code, here for the processors of TVs and phones.

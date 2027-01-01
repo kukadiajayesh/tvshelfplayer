@@ -5,6 +5,11 @@ import android.app.Application
 import android.content.Context
 import android.os.Bundle
 import androidx.core.content.edit
+import com.tv.shelf.player.account.Account
+import com.tv.shelf.player.account.LaterTable
+import com.tv.shelf.player.account.PcsTable
+import com.tv.shelf.player.account.ProgressTable
+import com.tv.shelf.player.account.SettingsTable
 import com.tv.shelf.player.data.AllInOne
 import com.tv.shelf.player.data.ConfigStore
 import com.tv.shelf.player.data.LibraryRepository
@@ -63,6 +68,12 @@ class TvShelfPlayerApp : Application() {
   val look by lazy { LookChoice(getSharedPreferences("looks", MODE_PRIVATE)) }
   val gallery by lazy { Gallery(library, GooglePhotos(this, filesDir.resolve("google-photos"), scope), scope, cacheDir.resolve("photos")) }
   val explorer by lazy { Explorer(this, library, progress, gallery, drive, torrents, scope) }
+  val account by lazy {
+    Account(this, scope) { memory ->
+      val pcs = PcsTable(library, memory)
+      listOf(SettingsTable(this, memory), pcs, LaterTable(watchLater, memory), ProgressTable(progress, pcs, memory))
+    }
+  }
   val watchLater by lazy { WatchLater(this, scope) }
   val torrents by lazy { Torrents(this, scope, watchLater) }
   /** How many of the app's screens are in front: Home, the player, or both for a moment. */
@@ -87,6 +98,7 @@ class TvShelfPlayerApp : Application() {
     super.onCreate()
     // Before anything is drawn, whichever screen Android opens first.
     look
+    account.start()
     registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
       override fun onActivityStarted(activity: Activity) { if (visible++ == 0) torrents.pause(false) }
       override fun onActivityStopped(activity: Activity) { if (--visible == 0) torrents.pause(true) }

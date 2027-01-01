@@ -1,0 +1,11 @@
+rules_version = '2';
+
+// Everything of a viewer is below users/<id of the account>, and nobody else can read or change it.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{user}/{table}/{entry} {
+      allow read, write: if request.auth != null && request.auth.uid == user
+        && table in ['settings', 'pcs', 'later', 'later-files', 'progress', 'about'];
+    }
+  }
+}

@@ -17,6 +17,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 - **Searches** all of it, also by voice where the device can listen.
 - **Deletes** videos and folders on a PC, after asking.
 - **Plays torrents** while they are still downloading, from a magnet link or a `.torrent` file, or keeps them on a list to watch later.
+- **Follows your Google account,** if you set that up: the torrents to watch later, your settings, your PCs and where you stopped are the same on all your devices.
 - **Plays in other apps** such as VLC, if you prefer.
 - **Explores all files** on the drives your PCs share: open, copy, move, rename and delete them, make folders, search, and save them on the device or add files from it.
 - **Edits videos** in the file explorer: convert them to H.264 or H.265 and to a smaller picture, extract the sound, split them, join several, and remove noise from picture and sound. The new video lies beside the old one, which stays as it is.
@@ -123,6 +124,39 @@ Signing in needs a Google Cloud project of your own, with the Drive API turned o
 
 For Google Photos, also turn on the **Google Photos Picker API** in the same project. Google does not let apps look through somebody's photos or albums any more. You pick photos in Google Photos instead, on a TV by scanning a code with your phone, and the app copies those to the device: up to 500 at a time.
 
+### Optional: your account on all devices
+
+With a Firebase project of your own, the app asks for a Google account when it starts, and keeps these in a Firestore database:
+
+- the torrents to watch later, with their `.torrent` files up to 1 MB
+- where you stopped in each video, which includes the file names
+- your PCs: address, Windows user name, shares and name, **but never the password**. Enter it once on each device
+- the design, the kind of glass, the video player, the subtitles and sound you chose, and how files are sorted
+
+The free plan of Firebase is enough. You need to do this once:
+
+1. Open the [Firebase console](https://console.firebase.google.com) and create a project. If you made a Google Cloud project for Google Drive, choose **Add Firebase to Google Cloud project** and pick that one: Google allows the package and fingerprint of an app in only one project. Analytics is not needed.
+2. Add an **Android app** with the package name `com.tv.shelf.player` and the SHA-1 fingerprint of your [signing key](#the-signing-key). This shows it:
+
+   ```bash
+   keytool -list -v -keystore release.jks -alias release | grep SHA1
+   ```
+
+3. Download `google-services.json` and put it into the folder `app`. Git ignores it there.
+4. Under **Authentication > Sign-in method**, turn on **Google** and choose a support email.
+5. Under **Firestore Database**, create a database in production mode. Its location cannot be changed later.
+6. Open its **Rules**, replace everything with what is in [firestore.rules](firestore.rules), and publish. They let each account reach only its own data.
+7. In the [Google Cloud console](https://console.cloud.google.com/auth/audience), under **Audience**, add your Google account as a test user, or publish the app.
+8. Build and install the app again on every device.
+
+Without `google-services.json` the app works as before, and nobody is asked to sign in.
+
+- **The first time you sign in,** what is on the device and what is in the account are put together. Where both have chosen the same setting, the account wins, and for a video the newest place where you stopped.
+- **A removed PC** is removed on all your devices. One whose address or user changes asks for its password again on the others.
+- **Without internet** everything works as usual. Changes are sent the next time the app is open and online.
+- **Not now** is fine too: you find the account in **Settings > Your account** later, and sign out there. What is on the device stays there after that.
+- **Another account** on the same device gets its own list and progress. Those of the account before leave the device, and are there again when it signs in. The PCs stay on the device, and are added to the new account too.
+
 ## Good to know
 
 - **Deleting is permanent.** Files on a PC do not go to the recycle bin. On the pages of films and folders the app only deletes what is in Downloads. In **Files** it deletes whatever you choose, after saying exactly what that is, but not what Windows itself needs, and never anything in Google Drive.
@@ -149,6 +183,7 @@ Kotlin and Jetpack Compose, with Media3 for playing and editing videos, smbj for
 | `photos` | The photo gallery and Google Photos |
 | `movies` | TMDB, Gemini and search |
 | `torrent` | Downloading and reading torrents |
+| `account` | Signing in, and keeping devices the same with Firestore |
 
 Run the tests:
 

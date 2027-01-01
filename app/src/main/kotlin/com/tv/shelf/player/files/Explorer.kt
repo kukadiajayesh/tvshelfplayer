@@ -1,6 +1,7 @@
 package com.tv.shelf.player.files
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
@@ -82,10 +83,18 @@ class Explorer(private val context: Context, private val library: LibraryReposit
   private val saved = context.getSharedPreferences("files", Context.MODE_PRIVATE)
 
   // How the viewer wants to see the folders.
-  private var orderNow by mutableStateOf(Order.entries.firstOrNull { it.name == saved.getString("order", null) } ?: Order.Name)
+  private val savedOrder get() = Order.entries.firstOrNull { it.name == saved.getString("order", null) } ?: Order.Name
+  private var orderNow by mutableStateOf(savedOrder)
   private var isDownNow by mutableStateOf(saved.getBoolean("down", false))
   private var hiddenNow by mutableStateOf(saved.getBoolean("hidden", false))
   private var tilesNow by mutableStateOf(saved.getBoolean("tiles", false))
+  /** The viewer may also have chosen on another device. Android forgets a listener that nobody keeps. */
+  private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+    orderNow = savedOrder
+    isDownNow = saved.getBoolean("down", false)
+    hiddenNow = saved.getBoolean("hidden", false)
+    tilesNow = saved.getBoolean("tiles", false)
+  }.also(saved::registerOnSharedPreferenceChangeListener)
   val order get() = orderNow
   val isDown get() = isDownNow
   var showsHidden: Boolean

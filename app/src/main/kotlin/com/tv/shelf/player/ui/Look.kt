@@ -70,7 +70,16 @@ class LookChoice(private val saved: SharedPreferences) {
       saved.edit { putBoolean(LIQUID, value) }
     }
 
+  /** They may also be chosen on another device of the viewer. Android forgets a listener that nobody keeps. */
+  private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> load() }
+
   init {
+    load()
+    saved.registerOnSharedPreferenceChangeListener(listener)
+  }
+
+  private fun load() {
+    forced = saved.getBoolean(FORCED, false)
     Look.isMaterial = saved.getBoolean(MATERIAL, false)
     Look.isLiquid = canBend && saved.getBoolean(LIQUID, false)
   }

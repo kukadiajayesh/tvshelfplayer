@@ -45,6 +45,10 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tv.shelf.player.account.Account
+import com.tv.shelf.player.account.AccountState
+import com.tv.shelf.player.account.SyncStatus
 import com.tv.shelf.player.app
 import com.tv.shelf.player.data.LibraryState
 import com.tv.shelf.player.data.PcConfig
@@ -64,7 +68,7 @@ private class Setting(
 
 /** Everything the videos come from: each PC, Google Drive, and the way to add another PC. Also what plays them. */
 @Composable
-fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> Unit, onAdd: () -> Unit, onDrive: () -> Unit, player: String, onPlayer: () -> Unit) {
+fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> Unit, onAdd: () -> Unit, onDrive: () -> Unit, player: String, onPlayer: () -> Unit, onAccount: () -> Unit) {
   val focus = rememberFocusMemory(
     state.pcs.firstOrNull()?.let { "pc|${it.id}" } ?: "add",
     // The one that was open may have been removed.
@@ -102,7 +106,9 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
     "Uses the Google account on this device. The app can read your files, never change them.", driveProblem != null, onClick = onDrive,
   )
   val playing = Setting("player", Icons.Film, "Video player", player, if (player == APP_NAME) "$player, built in" else player, "What opens when you play something. Other players on this device work too.", onClick = onPlayer)
-  val look = LocalContext.current.app.look
+  val app = LocalContext.current.app
+  val viewer = if (app.account.isAvailable) accountSetting(app.account, onAccount) else null
+  val look = app.look
   val isForced = look.isGlassForced
   val isGlassOn = LocalCanFrost.current
   val kind = Setting(
@@ -124,7 +130,7 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
     isSwitch = true,
   ) { look.isMaterial = !look.isMaterial }
   // There is no glass in Material.
-  val others = listOfNotNull(playing, design, kind.takeIf { LookChoice.canBend && !look.isMaterial }, effects.takeIf { LookChoice.canBlur && !look.isMaterial })
+  val others = listOfNotNull(viewer, playing, design, kind.takeIf { LookChoice.canBend && !look.isMaterial }, effects.takeIf { LookChoice.canBlur && !look.isMaterial })
   val settings = pcs + google + add + others
   var selected by remember { mutableStateOf(focus.initial) }
   // The other design is made of other parts, and the selection would be lost with the old ones.
@@ -185,6 +191,16 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
     }
     Lists(Modifier.weight(0.58f).widthIn(max = 640.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(top = EdgeTop + 6.dp, bottom = EdgeBottom, start = 10.dp, end = 10.dp))
   }
+}
+
+@Composable
+private fun accountSetting(account: Account, onClick: () -> Unit): Setting {
+  val state by account.state.collectAsStateWithLifecycle()
+  val sync by account.syncStatus.collectAsStateWithLifecycle()
+  val about = "Your settings, PCs, torrents to watch later and where you stopped are the same on every device with this account."
+  val email = (state as? AccountState.SignedIn)?.email ?: return Setting("account", Icons.User, "Your account", "Signed out", "Signed out", "Sign in with Google. $about", onClick = onClick)
+  val problem = (sync as? SyncStatus.Problem)?.message
+  return Setting("account", Icons.User, "Your account", if (problem != null) "Not working" else "Signed in", problem ?: "Signed in as $email", about, problem != null, onClick = onClick)
 }
 
 @Composable

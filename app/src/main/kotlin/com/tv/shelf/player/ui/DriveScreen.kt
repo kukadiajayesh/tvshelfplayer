@@ -77,7 +77,7 @@ internal fun MessageSheet(content: @Composable ColumnScope.() -> Unit) {
   Box(Modifier.fillMaxSize().padding(start = EdgeH, end = EdgeH, top = EdgeTop, bottom = EdgeBottom), contentAlignment = Alignment.Center) {
     // One sheet that grows and shrinks with what it has to say.
     Column(
-      Modifier.widthIn(max = 560.dp).fillMaxWidth().panel(Panel.Menu, RoundedCornerShape(38.dp)).verticalScroll(rememberScrollState()).animateContentSize(settling()).padding(horizontal = 36.dp, vertical = 34.dp),
+      Modifier.widthIn(max = 560.dp).fillMaxWidth().panel(Panel.Menu, RoundedCornerShape(38.dp)).verticalScroll(rememberScrollState()).animateContentSize(settling()).padding(horizontal = 36.dp, vertical = if (LocalLayout.current.isLow) 20.dp else 34.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       content()
@@ -89,10 +89,10 @@ internal fun MessageSheet(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 internal fun Message(
   icon: ImageVector, title: String, text: String, action: String? = null, onAction: () -> Unit = {}, isWaiting: Boolean = false, facts: List<Pair<ImageVector, String>> = emptyList(),
-  /** A second thing to do, below the first. */
+  /** A second thing to do, beside the first or, where there is no room, below it. */
   other: String? = null, onOther: () -> Unit = {},
 ) {
-  Icon(icon, null, Modifier.size(60.dp))
+  Icon(icon, null, Modifier.size(if (LocalLayout.current.isLow) 44.dp else 60.dp))
   Text(title, Modifier.padding(top = 14.dp), style = Type.Title, textAlign = TextAlign.Center)
   Text(text, Modifier.padding(top = 8.dp), style = Type.balanced(Type.Lead), color = Ink.copy(alpha = 0.92f), textAlign = TextAlign.Center)
   if (isWaiting) Waiting(Modifier.padding(top = 26.dp))
@@ -105,19 +105,30 @@ internal fun Message(
     }
   }
   if (action == null) return
-  // Android gives a button that replaces the focused one its focus too early for the button to
-  // notice, and it would not look focused. One frame later there is nothing left to replace.
-  key(action) {
-    var isReady by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-      withFrameNanos {}
-      isReady = true
-    }
-    if (isReady) {
-      val button = remember { FocusRequester() }
-      FocusFirst(button)
-      PillButton(action, onAction, Modifier.padding(top = 28.dp).widthIn(min = 280.dp).focusRequester(button), isMain = true, height = 54.dp)
+  val isBeside = other != null && !LocalLayout.current.isNarrow
+  val width = Modifier.widthIn(min = if (isBeside) 200.dp else 280.dp)
+  @Composable
+  fun First() {
+    // Android gives a button that replaces the focused one its focus too early for the button to
+    // notice, and it would not look focused. One frame later there is nothing left to replace.
+    key(action) {
+      var isReady by remember { mutableStateOf(false) }
+      LaunchedEffect(Unit) {
+        withFrameNanos {}
+        isReady = true
+      }
+      if (isReady) {
+        val button = remember { FocusRequester() }
+        FocusFirst(button)
+        PillButton(action, onAction, width.focusRequester(button), isMain = true, height = 54.dp)
+      }
     }
   }
-  if (other != null) PillButton(other, onOther, Modifier.padding(top = 12.dp).widthIn(min = 280.dp), height = 54.dp)
+  if (isBeside) Row(Modifier.padding(top = 28.dp), Arrangement.spacedBy(12.dp)) {
+    First()
+    PillButton(other, onOther, width, height = 54.dp)
+  } else Column(Modifier.padding(top = 28.dp), Arrangement.spacedBy(12.dp)) {
+    First()
+    if (other != null) PillButton(other, onOther, width, height = 54.dp)
+  }
 }

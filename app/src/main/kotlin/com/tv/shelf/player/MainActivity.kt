@@ -46,6 +46,7 @@ import com.tv.shelf.player.player.PlayerActivity
 import com.tv.shelf.player.torrent.TorrentSource
 import com.tv.shelf.player.torrent.readUpTo
 import com.tv.shelf.player.ui.APP_NAME
+import com.tv.shelf.player.ui.AccountScreen
 import com.tv.shelf.player.ui.AlbumScreen
 import com.tv.shelf.player.ui.Ambience
 import com.tv.shelf.player.ui.ConnectionScreen
@@ -147,6 +148,7 @@ private const val NEW_PC = "new-pc"
 private const val PC = "pc-settings:"
 private const val DRIVE = "drive"
 private const val PLAYER = "player"
+private const val ACCOUNT = "account"
 private const val TORRENT = "torrent"
 private const val GALLERY = "gallery"
 private const val GOOGLE_PHOTOS = "google-photos"
@@ -168,21 +170,23 @@ private fun Screens() {
   val progress by context.app.progress.all.collectAsStateWithLifecycle()
   val all = remember(state.drives, state.unreachable, state.pcs) { AllInOne(state) }
   // Screens on top of Home, oldest first: one of the constants above or a folder id.
-  var stack by rememberSaveable { mutableStateOf(emptyList<String>()) }
+  var stack by rememberSaveable { mutableStateOf(if (context.app.account.shouldAsk) listOf(ACCOUNT) else emptyList()) }
   val saved = rememberSaveableStateHolder()
 
   fun open(screen: String) { stack = stack + screen }
   fun back() {
+    // Going back is an answer too.
+    if (stack.lastOrNull() == ACCOUNT) context.app.account.answered()
     stack.lastOrNull()?.let(saved::removeState)
     stack = stack.dropLast(1)
   }
   val otherPlayers = context.app.otherPlayers
   var players by remember { mutableStateOf(emptyList<OtherPlayer>()) }
-  var usualPlayer by remember { mutableStateOf<OtherPlayer?>(null) }
+  val preferred by otherPlayers.preference.collectAsStateWithLifecycle(otherPlayers.preferred)
+  val usualPlayer = players.firstOrNull { it.packageName == preferred }
   // Some may have been installed or removed in the meantime.
   LifecycleResumeEffect(Unit) {
     players = otherPlayers.installed()
-    usualPlayer = players.firstOrNull { it.packageName == otherPlayers.preferred }
     onPauseOrDispose {}
   }
   val movies by context.app.movies.all.collectAsStateWithLifecycle()
@@ -252,17 +256,17 @@ private fun Screens() {
       SEARCH -> SearchScreen(state, all, films, progress, onSeries = { open(it.id) }, onFolder = { open(it.id) }, onVideo = ::openFilm)
       SETTINGS -> {
         val drive by context.app.drive.state.collectAsStateWithLifecycle()
-        SettingsScreen(state, drive, onPc = { open(PC + it.id) }, onAdd = { open(NEW_PC) }, onDrive = { open(DRIVE) }, player = usualPlayer?.label ?: APP_NAME, onPlayer = { open(PLAYER) })
+        SettingsScreen(state, drive, onPc = { open(PC + it.id) }, onAdd = { open(NEW_PC) }, onDrive = { open(DRIVE) }, player = usualPlayer?.label ?: APP_NAME, onPlayer = { open(PLAYER) }, onAccount = { open(ACCOUNT) })
       }
       NEW_PC -> ConnectionScreen(PcConfig(), { library.connect(it, isNew = true) }, onRemove = null, onDone = ::back)
       GALLERY -> GalleryScreen(onAlbum = { open(ALBUM + it.id) }, onGoogle = { open(GOOGLE_PHOTOS) })
       GOOGLE_PHOTOS -> GooglePhotosScreen(context.app.gallery.google, onDone = ::back)
       TORRENT -> TorrentScreen(progress) { context.startActivity(PlayerActivity.intent(context, it)) }
+      ACCOUNT -> AccountScreen(context.app.account, onDone = ::back)
       DRIVE -> DriveScreen(context.app.drive, onDone = ::back)
       FILES -> FilesScreen(onDrive = { open(BROWSE + it.id) }, onAddPc = { open(NEW_PC) })
       PLAYER -> PlayersScreen("Video player", "Movies, episodes and clips open in the one you choose.", players, usualPlayer) {
         otherPlayers.preferred = it?.packageName
-        usualPlayer = it
         back()
       }
       else -> if (screen.startsWith(Series.ID_PREFIX)) {

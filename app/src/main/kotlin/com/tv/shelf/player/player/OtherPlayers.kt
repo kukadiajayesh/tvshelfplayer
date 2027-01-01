@@ -19,7 +19,10 @@ import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.gdrive.GoogleDrive
 import com.tv.shelf.player.torrent.Torrents
 import com.tv.shelf.player.ui.isTv
+import com.tv.shelf.player.data.changes
 import java.io.IOException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /** Another app that can play videos. The [note] is for the viewer, about what it cannot do. */
 data class OtherPlayer(val packageName: String, val activity: String, val label: String, val note: String = "")
@@ -35,6 +38,9 @@ class OtherPlayers(private val context: Context, openFile: (share: String, path:
   var preferred: String?
     get() = prefs.getString(PREFERRED, null)
     set(value) = prefs.edit { putString(PREFERRED, value) }
+
+  /** The same whenever it changes, also from another device of the viewer. */
+  val preference: Flow<String?> = prefs.changes().map { preferred }
 
   private class Playing(val address: Uri, val videoId: String) { val since = SystemClock.elapsedRealtime() }
   private val playing = ArrayDeque<Playing>()

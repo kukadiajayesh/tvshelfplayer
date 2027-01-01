@@ -36,8 +36,10 @@ class TorrentTest {
   }
 
   @Test fun keepsTheListToWatch() {
-    val list = listOf(SavedTorrent("a", "Sintel “2010”", "magnet:?xt=urn:btih:$hash&dn=x", hash), SavedTorrent("b", "From a file", null, null))
+    val list = listOf(SavedTorrent("a", "Sintel “2010”", "magnet:?xt=urn:btih:$hash&dn=x", hash, 9), SavedTorrent("b", "From a file", null, null, 5))
     assertEquals(list, decodeSaved(encodeSaved(list)))
+    // From before the time was kept.
+    assertEquals(listOf(2L, 1L), decodeSaved("""[{"id":"a","name":"A"},{"id":"b","name":"B"}]""").map { it.addedAt })
     assertEquals(emptyList<SavedTorrent>(), decodeSaved(""))
     assertEquals(emptyList<SavedTorrent>(), decodeSaved("{broken"))
   }

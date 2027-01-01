@@ -24,7 +24,8 @@ class SignInNeeded(val prompt: PendingIntent) : IOException("Not signed in to Go
 class HttpError(val status: Int, val body: String) : IOException("HTTP $status")
 
 /**
- * Asks Google for things in the name of the viewer, with an account that is already on the device and only for [permission].
+ * Asks Google for things in the name of the viewer, with an account that is already on the device and only for [permission],
+ * which can be several with spaces in between.
  * Google Play services keeps the sign-in; the app itself stores no token. [service] is what to call it when something goes wrong.
  */
 class GoogleAccess(context: Context, private val permission: String, private val service: String) {
@@ -38,9 +39,14 @@ class GoogleAccess(context: Context, private val permission: String, private val
     if (e.statusCode == CommonStatusCodes.CANCELED) CANCELLED else explain(IOException(e))
   }
 
-  /** A valid access token. Blocks. */
-  fun token(): String {
-    val result = await(client.authorize(AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(permission))).build()))
+  /** The access token in what the sign-in screen returned, for the account that was chosen there. */
+  fun chosenToken(data: Intent): String? = client.getAuthorizationResultFromIntent(data).accessToken
+
+  /** A valid access token. Blocks. With [choosesAccount] Google asks for the account even if it knows one already. */
+  fun token(choosesAccount: Boolean = false): String {
+    val request = AuthorizationRequest.builder().setRequestedScopes(permission.split(' ').map(::Scope))
+    if (choosesAccount) request.setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT)
+    val result = await(client.authorize(request.build()))
     if (result.hasResolution()) throw SignInNeeded(result.pendingIntent ?: throw IOException("Google returned no sign-in screen"))
     return result.accessToken ?: throw IOException("Google returned no access token")
   }

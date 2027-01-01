@@ -227,7 +227,7 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
     val wasScanning = scan?.isActive == true
     scan?.cancelAndJoin()
     val before = mutableState.value.pcs
-    val pcs = if (isNew) before + pc else before.map { if (it.id == pc.id) pc else it }
+    val pcs = if (isNew || before.none { it.id == pc.id }) before + pc else before.map { if (it.id == pc.id) pc else it }
     // First, so that nothing has changed yet if the TV cannot save it.
     withContext(Dispatchers.IO) { store.save(pcs, changed = pc) }
     val old = pools.put(pc.id, pool)
@@ -237,6 +237,43 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
     // The other PCs were interrupted for this.
     if (wasScanning) refresh()
   }
+
+  /**
+   * Takes over what another device of the viewer has changed, without trying whether it works: [new] PCs, [changed] ones and
+   * the ids of [removed] ones. They come without passwords: a changed one keeps its own if it is still the same account,
+   * and the others are asked for it in Settings. Returns the ids of the new ones.
+   */
+  suspend fun adopt(new: List<PcConfig>, changed: List<PcConfig>, removed: Set<String>): List<String> = scope.async {
+    changes.withLock {
+      scan?.cancelAndJoin()
+      val before = mutableState.value.pcs.filter { it.id !in removed }
+      val stay = before.map { pc -> changed.firstOrNull { it.id == pc.id }?.let(pc::changedTo) ?: pc }
+      val different = stay - before.toSet()
+      // Never the id of the first one, which may have belonged to a PC that is removed just now.
+      val added = new.map { pc -> pc.copy(id = withContext(Dispatchers.IO) { store.newId() }) }
+      val pcs = stay + added
+      withContext(Dispatchers.IO) {
+        store.save(pcs)
+        different.forEach { pc -> store.save(pcs, changed = pc, keepsPassword = before.any { it.id == pc.id && it.isSameAccount(pc) }) }
+      }
+      val old = removed.mapNotNull { pools.remove(it) } + (different + added).mapNotNull { pools.put(it.id, SmbPool(it)) }
+      mutableState.update { state ->
+        // The drives of a changed PC stay until it has answered.
+        state.copy(
+          pcs = pcs,
+          drives = state.drives.filter { PcShare.pcId(it.share) !in removed },
+          skipped = state.skipped - removed,
+          problems = state.problems - removed,
+          unreachable = state.unreachable - removed,
+          isScanning = false,
+        )
+      }
+      withContext(Dispatchers.IO) { old.forEach { it.close() } }
+      save()
+      refresh()
+      added.map { it.id }
+    }
+  }.await()
 
   /** Forgets a PC with its login. Its files are not touched. Goes on when the caller is cancelled. */
   suspend fun remove(pcId: String) = scope.async {

@@ -22,6 +22,10 @@ data class PcConfig(
   val needsPassword get() = username.isNotBlank() && password.isEmpty()
   val shareNames get() = shares.split(',').map { it.trim().trim('\\', '/') }.filter { it.isNotEmpty() }
 
+  fun isSameAccount(other: PcConfig) = host.equals(other.host, ignoreCase = true) && username.equals(other.username, ignoreCase = true)
+  /** As another device of the viewer has changed it. A password only goes to the PC and the account it was typed for. */
+  fun changedTo(new: PcConfig) = new.copy(id = id, password = if (isSameAccount(new)) password else "")
+
   // Keeps the password out of logs and crash reports.
   override fun toString() = "PcConfig(id=$id, host=$host, username=$username, shares=$shares)"
 }

@@ -42,14 +42,16 @@ class ConfigStore(context: Context) {
   /**
    * Saves that there are exactly [all]; what is not among them is forgotten, password included.
    * Only [changed] is written anew: a password that could not be read this time must not be replaced by nothing.
+   * With [keepsPassword] not even the password of that one.
    */
-  fun save(all: List<PcConfig>, changed: PcConfig? = null) = prefs.edit {
+  fun save(all: List<PcConfig>, changed: PcConfig? = null, keepsPassword: Boolean = false) = prefs.edit {
     val before = prefs.getString(IDS, FIRST).orEmpty().split(',').filter { it.isNotEmpty() }.map { if (it == FIRST) "" else it }
     (before - all.map { it.id }.toSet()).forEach { id -> FIELDS.forEach { remove(key(id, it)) } }
     all.filter { it.id == changed?.id || !prefs.contains(key(it.id, "host")) }.forEach { pc ->
       putString(key(pc.id, "host"), pc.host)
       putString(key(pc.id, "username"), pc.username)
-      putString(key(pc.id, "password"), encrypt(pc.password))
+      // None at all needs no key, which some devices cannot make.
+      if (!keepsPassword) putString(key(pc.id, "password"), if (pc.password.isEmpty()) "" else encrypt(pc.password))
       putString(key(pc.id, "shares"), pc.shares)
       putString(key(pc.id, "name"), pc.name)
     }
