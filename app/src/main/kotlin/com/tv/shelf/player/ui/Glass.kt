@@ -133,12 +133,13 @@ fun Modifier.panel(panel: Panel, shape: Shape): Modifier {
   return then(track).drawWithCache {
     val outline = shape.createOutline(size, layoutDirection, this)
     val path = Path().apply { addOutline(outline) }
-    val edge = Stroke(1.dp.toPx())
     val lens = if (Build.VERSION.SDK_INT >= 33 && isLiquid && (behind != null || film != null)) liquid(panel, outline, size, isSoft = behind == null) else null
-    val effect = lens ?: if (behind == null) null else BlurEffect(BLUR.toPx(), BLUR.toPx(), TileMode.Clamp)
+    val clear = if (Build.VERSION.SDK_INT in 31..32 && isLiquid && (behind != null || film != null)) clear(panel, isSoft = behind == null) else null
+    val edge = Stroke((if (clear != null) 1.5.dp else 1.dp).toPx())
+    val effect = lens ?: clear ?: if (behind == null) null else BlurEffect(BLUR.toPx(), BLUR.toPx(), TileMode.Clamp)
     val light = Brush.verticalGradient(*if (lens != null) LENS_EDGE else if (isLiquid) LIQUID_EDGE else FROSTED_EDGE)
-    // The lens has a tone of its own.
-    val tint = if (lens != null) Color.Transparent else if (film != null && panel == Panel.OverFilm) Panel.Menu.tint else panel.tint
+    // Liquid glass has a tone of its own.
+    val tint = if (lens != null || clear != null) Color.Transparent else if (film != null && panel == Panel.OverFilm) Panel.Menu.tint else panel.tint
     onDrawBehind {
       val still = film?.value
       if (behind == null && still == null) drawPath(path, if (canFrost) panel.tint else panel.solid)
@@ -150,7 +151,7 @@ fun Modifier.panel(panel: Panel, shape: Shape): Modifier {
             val from = still.place.topLeft - position
             drawImage(
               still.picture, dstOffset = IntOffset(from.x.roundToInt(), from.y.roundToInt()), dstSize = IntSize(still.place.width.roundToInt(), still.place.height.roundToInt()),
-              colorFilter = vivid.takeIf { lens == null }, filterQuality = FilterQuality.Medium,
+              colorFilter = vivid.takeIf { lens == null && clear == null }, filterQuality = FilterQuality.Medium,
             )
           } else if (behind != null) {
             val from = position - behind.origin
@@ -160,6 +161,7 @@ fun Modifier.panel(panel: Panel, shape: Shape): Modifier {
         clipPath(path) {
           drawLayer(seen)
           drawRect(tint)
+          if (clear != null) drawRect(SHINE)
         }
       }
       // Light that catches the edge.
@@ -170,9 +172,12 @@ fun Modifier.panel(panel: Panel, shape: Shape): Modifier {
 
 private val BLUR = 24.dp
 
+/** What the upper half of liquid glass reflects, where there is no lens to draw that. */
+private val SHINE = Brush.verticalGradient(0f to Color.White.copy(alpha = 0.08f), 0.5f to Color.Transparent)
+
 /** On frosted glass only the upper edge catches the light. */
 private val FROSTED_EDGE = arrayOf(0f to Color.White.copy(alpha = 0.22f), 0.35f to Color.White.copy(alpha = 0.05f), 1f to Color.Transparent)
 /** The lens draws most of the light itself. */
 private val LENS_EDGE = arrayOf(0f to Color.White.copy(alpha = 0.24f), 0.3f to Color.White.copy(alpha = 0.07f), 1f to Color.White.copy(alpha = 0.07f))
-/** Liquid glass with nothing behind it to bend. The lower edge catches some light too. */
+/** Liquid glass without the lens, or with nothing behind it to bend. The lower edge catches some light too. */
 private val LIQUID_EDGE = arrayOf(0f to Color.White.copy(alpha = 0.5f), 0.4f to Color.White.copy(alpha = 0.1f), 0.7f to Color.White.copy(alpha = 0.08f), 1f to Color.White.copy(alpha = 0.3f))

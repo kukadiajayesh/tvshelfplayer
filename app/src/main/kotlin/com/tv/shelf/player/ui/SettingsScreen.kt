@@ -114,7 +114,8 @@ fun SettingsScreen(state: LibraryState, drive: DriveStatus, onPc: (PcConfig) -> 
   val kind = Setting(
     "kind", Icons.Glass, "Kind of glass", if (look.isLiquid) "Liquid" else "Frosted",
     (if (look.isLiquid) "Liquid" else "Frosted") + if (isGlassOn) "" else ", but glass is off for this device",
-    (if (look.isLiquid) "Clear panels that bend what is behind them along their edges. Press to go back to frosted glass." else "Panels blur what is behind them. Press for liquid glass, which is clearer and bends the light along its edges.") +
+    (if (look.isLiquid) "Clear panels ${if (LookChoice.canBend) "that bend what is behind them along their edges" else "with bright edges"}. Press to go back to frosted glass."
+    else "Panels blur what is behind them. Press for liquid glass, which is clearer and ${if (LookChoice.canBend) "bends the light along its edges" else "has bright edges"}.") +
       if (isGlassOn) "" else " To see it, switch Glass effects to always on.",
     isSwitch = true,
   ) { look.isLiquid = !look.isLiquid }
@@ -130,7 +131,7 @@ fun SettingsScreen(state: LibraryState, drive: DriveStatus, onPc: (PcConfig) -> 
     isSwitch = true,
   ) { look.isMaterial = !look.isMaterial }
   // There is no glass in Material.
-  val others = listOfNotNull(playing, design, kind.takeIf { LookChoice.canBend && !look.isMaterial }, effects.takeIf { LookChoice.canBlur && !look.isMaterial })
+  val others = listOfNotNull(playing, design, kind.takeIf { LookChoice.canBlur && !look.isMaterial }, effects.takeIf { LookChoice.canBlur && !look.isMaterial })
   val settings = listOfNotNull(viewer) + pcs + google + add + others
   var selected by remember { mutableStateOf(focus.initial) }
   // The other design is made of other parts, and the selection would be lost with the old ones.

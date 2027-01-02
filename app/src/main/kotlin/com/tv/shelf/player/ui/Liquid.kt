@@ -1,5 +1,6 @@
 package com.tv.shelf.player.ui
 
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
 import android.graphics.Shader
@@ -50,13 +51,42 @@ internal fun dropOf(outline: Outline, size: Size, tallest: Float): Drop? {
 }
 
 /**
+ * The tone of the glass without the lens, for Android 12: what is behind stays clear, dark things are lifted and bright ones held
+ * back, about as far as the lens does it. Even on pure white or green, white text can be read.
+ */
+internal val CLEAR_TONE: FloatArray = run {
+  val (light, color) = 0.3f to 0.8f
+  val weight = floatArrayOf(0.2126f, 0.7152f, 0.0722f)
+  FloatArray(20) { i ->
+    val (row, column) = i / 5 to i % 5
+    when {
+      row == 3 -> if (column == 3) 1f else 0f
+      column == 4 -> 0.1f * 255
+      column == 3 -> 0f
+      else -> weight[column] * (light - color) + if (row == column) color else 0f
+    }
+  }
+}
+
+/** Liquid glass for devices that can blur, but have no lens. It bends nothing. [isSoft] says that the picture is out of focus already. */
+@RequiresApi(31)
+internal fun Density.clear(panel: Panel, isSoft: Boolean): androidx.compose.ui.graphics.RenderEffect {
+  val tone = ColorMatrixColorFilter(CLEAR_TONE)
+  if (isSoft) return RenderEffect.createColorFilterEffect(tone).asComposeRenderEffect()
+  val blur = mixOf(panel).blur.toPx()
+  return RenderEffect.createColorFilterEffect(tone, RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP)).asComposeRenderEffect()
+}
+
+private fun mixOf(panel: Panel) = if (panel == Panel.Bar || panel == Panel.Button) Mix.Clear else Mix.Soft
+
+/**
  * Turns the picture behind a panel into the one seen through liquid glass. Null if the lens cannot follow its [outline].
  * [isSoft] says that the picture is out of focus already.
  */
 @RequiresApi(33)
 internal fun Density.liquid(panel: Panel, outline: Outline, size: Size, isSoft: Boolean): androidx.compose.ui.graphics.RenderEffect? {
   val drop = dropOf(outline, size, TALLEST_CONTROL.toPx()) ?: return null
-  val mix = if (panel == Panel.Bar || panel == Panel.Button) Mix.Clear else Mix.Soft
+  val mix = mixOf(panel)
   // An effect keeps what it was made with, so all panels can share the one shader. It takes a while to compile.
   val lens = Lens.shader.apply {
     setFloatUniform("size", size.width, size.height)
