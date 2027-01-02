@@ -176,6 +176,10 @@ fun FeaturedBackdrop(featured: Featured, isFar: () -> Boolean) {
       Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to shadeOf(0.9f), 0.34f to shadeOf(0.78f), 0.52f to shadeOf(0.42f), 0.76f to Color.Transparent)))
       Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to shadeOf(0.35f), 0.24f to Color.Transparent, 0.52f to Color.Transparent, 1f to shadeOf(0.88f))))
     }
-    SoftBackground(featured.picture(film), Modifier.graphicsLayer { alpha = far.value })
+    // A layer of its own would have to be as large as the screen, for every frame of the change.
+    SoftBackground(featured.picture(film), Modifier.graphicsLayer {
+      alpha = far.value
+      compositingStrategy = CompositingStrategy.ModulateAlpha
+    })
   }
 }

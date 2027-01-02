@@ -30,6 +30,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -57,10 +58,16 @@ import com.tv.shelf.player.data.Series
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.movies.Films
 import com.tv.shelf.player.movies.Search
+import com.tv.shelf.player.movies.SearchResults
 import com.tv.shelf.player.movies.infoKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** Something that was found: a [Series], a [Video] or a [Folder]. */
 private class Found(val id: String, val item: Any)
+
+/** For coming back from a result: then the selection has to find it again at once. */
+private var lastAnswer: Pair<String, SearchResults>? = null
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -77,7 +84,11 @@ fun SearchScreen(
   /** 0 for everything, then as in the bar below. */
   var kind by rememberSaveable { mutableIntStateOf(0) }
   val movies = LocalMovies.current
-  val results = remember(query, state.drives, films) { Search.find(query, state, all, films, movies) }
+  // There may be thousands of names to go through, and the next letter must not have to wait for that.
+  val answer by produceState(remember { lastAnswer?.takeIf { it.first == query } ?: ("" to SearchResults(emptyList(), emptyList(), emptyList())) }, query, films) {
+    value = withContext(Dispatchers.Default) { query to Search.find(query, state, all, films, movies) }.also { lastAnswer = it }
+  }
+  val (answered, results) = answer
   val groups = remember(results) { listOf(results.videos.map { Found(it.id, it) }, results.series.map { Found(it.id, it) }, results.folders.map { Found(it.id, it) }) }
   val found = remember(groups, kind) { if (kind == 0) groups[1] + groups[0] + groups[2] else groups[kind - 1] }
   val focus = rememberFocusMemory(FIELD, exists = { key -> key == FIELD || found.any { it.id == key } })
@@ -143,6 +154,7 @@ fun SearchScreen(
     val word = query.trim()
     val note = when {
       word.isEmpty() -> if (voice != null) "Type part of a name, or press the microphone and say it." else "Type part of a name."
+      answered != query && results.isEmpty -> ""
       results.isEmpty -> "Nothing found for “$word”. Try fewer letters."
       found.isEmpty() -> "No ${listOf("movies", "series", "folders")[kind - 1]} with that name. Try All."
       else -> null

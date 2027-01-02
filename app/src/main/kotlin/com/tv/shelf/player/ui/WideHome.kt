@@ -291,6 +291,8 @@ private fun BackToTop(isBelow: () -> Boolean, onBack: () -> Unit) = BackHandler(
 
 /** What has gone past the top makes way for the bar there. */
 private fun Modifier.fadesAtTop(list: LazyListState, key: Any, isTv: Boolean) = graphicsLayer {
+  // Hardly anything in there overlaps, and a layer for it is too much for a TV.
+  if (isTv) compositingStrategy = CompositingStrategy.ModulateAlpha
   val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return@graphicsLayer
   alpha = when {
     key == "top" -> 1f - -item.offset / 190.dp.toPx()

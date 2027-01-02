@@ -37,6 +37,22 @@ class AllInOne(private val state: LibraryState) {
       .sortedByDescending { it.modifiedMillis }.distinctBy { it.title.name.lowercase() }.take(12)
   }
 
+  /** Works out now what would otherwise be worked out when it is first needed. */
+  fun prepare() {
+    byId
+    episodes
+    loose
+    showsByEpisode
+    seriesByVideo
+  }
+
+  /** The videos somebody has begun and not finished, the last one first. There are few of them, and maybe thousands of others. */
+  fun started(progress: Map<String, Progress>): List<Video> = progress.filterValues { it.isResumable }.keys
+    .mapNotNull { id -> byId[id] ?: copies[id] }.distinctBy { it.id }
+    .mapNotNull { video -> progress(video, progress)?.takeIf { it.isResumable }?.let { video to it } }
+    .sortedByDescending { it.second.updatedAt }.map { it.first }
+  private val byId by lazy { videos.associateBy { it.id } }
+
   /** What plays on after [video]: the whole show for an episode, otherwise the rest of its folder. */
   fun queueFor(video: Video): List<Video> {
     val shown = listOfNotNull(video.id, copyOf(video)?.id)

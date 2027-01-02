@@ -60,6 +60,18 @@ class Films(private val all: AllInOne, private val movies: Map<String, MovieInfo
     all.videos.sortedByDescending { it.modifiedMillis }.map { all.seriesWith(it) ?: it }
       .distinctBy { if (it is Series) it.id else key(it as Video) }.take(count)
 
+  /** What Home shows of them. Worked out here already, where that does not hold up the drawing. */
+  val recent: List<Any> by lazy { newest(15) }
+  val featured: List<Video> by lazy { oneEach(all.featured) }
+  val loose: List<Video> by lazy { oneEach(all.looseVideos) }
+  fun prepare() = apply {
+    copies
+    recent
+    featured
+    loose
+    all.prepare()
+  }
+
   private companion object {
     val year = Regex("""(?:19|20)\d{2}""")
     val part = Regex("""(?:^|[^a-z])(?:cd|dis[ck]|part|pt)[ ._-]?(\d)(?!\d)""", RegexOption.IGNORE_CASE)

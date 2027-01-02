@@ -65,7 +65,7 @@ class HomeContent(val state: LibraryState, val all: AllInOne, val films: Films, 
   /** What was added last, from new to old: films, clips and whole series. */
   val recentIds = recent.map { if (it is Series) it.id else (it as Video).id }
   /** Folders first, then the films that are not in one. */
-  val movies: List<Any> = all.folders + films.oneEach(all.looseVideos)
+  val movies: List<Any> = all.folders + films.loose
   /** What the list on Home consists of before the rows of movies, from top to bottom. */
   val parts = listOfNotNull("top", "continue".takeIf { started.isNotEmpty() }, "recent".takeIf { recent.isNotEmpty() }, "series".takeIf { all.series.isNotEmpty() }, "all")
   val movieCount = all.folders.sumOf { it.videoCount } + all.looseVideos.size
@@ -74,6 +74,7 @@ class HomeContent(val state: LibraryState, val all: AllInOne, val films: Films, 
   fun best(film: Video) = films.copiesOf(film, progress).first()
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(state: LibraryState, all: AllInOne, films: Films, progress: Map<String, Progress>, actions: HomeActions) {
   if (state.drives.isEmpty()) {
@@ -81,12 +82,11 @@ fun HomeScreen(state: LibraryState, all: AllInOne, films: Films, progress: Map<S
     return
   }
   val started = remember(films, progress) {
-    all.videos.mapNotNull { v -> all.progress(v, progress)?.takeIf { it.isResumable }?.let { v to it } }
-      .sortedByDescending { it.second.updatedAt }.map { it.first }.let(films::oneEach).take(15)
+    films.oneEach(all.started(progress)).take(15)
   }
   // On a small collection this would only repeat the list below it.
-  val recent = remember(films) { if (all.videos.size > 10) films.newest(15) else emptyList() }
-  val newest = remember(films) { films.oneEach(all.featured) }
+  val recent = remember(films) { if (all.videos.size > 10) films.recent else emptyList() }
+  val newest = remember(films) { films.featured }
   val ambience = LocalAmbience.current
   val featured = remember(newest) {
     if (newest.isEmpty()) null else ambience.featured?.takeIf { it.all == newest } ?: Featured(newest).also { ambience.featured = it }
@@ -96,7 +96,8 @@ fun HomeScreen(state: LibraryState, all: AllInOne, films: Films, progress: Map<S
   val screen = LocalLayout.current
   val layout = if (Look.isMaterial && !screen.isNarrow) screen.besideRail() else screen
   // One list for every shape of the screen, so that turning a phone keeps the place in it.
-  val list = rememberLazyListState()
+  // The next rows are made ready while nothing moves. Made only when they come into view, they would hold up that movement.
+  val list = rememberLazyListState(cacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.8f, behindFraction = 0.5f) })
   // That also changes how many films fit in a row. The same films stay in view, not the same row number.
   var columns by rememberSaveable { mutableIntStateOf(layout.columns) }
   LaunchedEffect(layout.columns) {

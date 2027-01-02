@@ -144,4 +144,11 @@ class AllInOneTest {
     assertEquals(listOf(1, 0), videos.map { it.subtitles.size })
     assertEquals(listOf("song", "odd"), DriveTree.soundsIn(files).map { it.title.name })
   }
+
+  @Test fun goesOnWithWhatWasStarted() {
+    val files = (1..4).map { Video("H", "Downloads\\$it.mkv", VideoTitle("$it", null), 1, 1) }
+    val all = AllInOne(LibraryState(listOf(PcConfig("pc")), listOf(Drive("H", Folder("H", "Downloads", "Downloads", emptyList(), files)))))
+    val progress = mapOf(files[0].id to Progress(50_000, 100_000, 1), files[1].id to Progress(99_000, 100_000, 9), files[2].id to Progress(20_000, 100_000, 5), "H\\gone.mkv" to Progress(50_000, 100_000, 7))
+    assertEquals(listOf(files[2], files[0]), all.started(progress))
+  }
 }

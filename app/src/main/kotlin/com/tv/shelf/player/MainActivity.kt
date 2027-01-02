@@ -191,13 +191,45 @@ private const val ALBUM = "album:"
 /** Followed by a video id. No folder id starts like this: a share name cannot contain a colon. */
 private const val FILM = "film:"
 
+/** The library, sorted for the screens. */
+private class Collection(private val state: LibraryState, private val movies: Map<String, MovieInfo>) {
+  val drives = state.drives
+  fun isOf(state: LibraryState, movies: Map<String, MovieInfo>) =
+    state.drives === this.state.drives && state.unreachable == this.state.unreachable && state.pcs == this.state.pcs && movies === this.movies
+  val all = AllInOne(state)
+  val films = Films(all, movies).prepare()
+}
+
+/** Still there when Android makes the activity anew, such as after turning a phone. */
+private var lastCollection: Collection? = null
+
+/**
+ * Sorted anew in the background when something has changed, and not for every single folder while there is more to come.
+ * Null until that was done once, which takes a TV a moment with thousands of videos.
+ */
+@Composable
+private fun rememberCollection(library: LibraryRepository, movies: Map<String, MovieInfo>): Collection? {
+  val latest by rememberUpdatedState(movies)
+  return produceState(lastCollection?.takeIf { it.isOf(library.state.value, movies) }) {
+    combine(library.state, snapshotFlow { latest }, ::Pair).conflate().collect { (state, movies) ->
+      if (value?.isOf(state, movies) == true) return@collect
+      value = withContext(Dispatchers.Default) { Collection(state, movies) }.also { lastCollection = it }
+      delay(300)
+    }
+  }.value
+}
+
 @Composable
 private fun Screens() {
   val context = LocalContext.current
   val library = context.app.library
-  val state by context.app.library.state.collectAsStateWithLifecycle()
+  val movies by context.app.movies.all.collectAsStateWithLifecycle()
+  val collection = rememberCollection(library, movies) ?: return AmbientBackground()
+  // While it is looking for videos, every folder with some changes the drives. Nothing else has to be drawn again for that.
+  val rest by remember { library.state.map { it.copy(drives = emptyList()) }.distinctUntilChanged() }.collectAsStateWithLifecycle(library.state.value.copy(drives = emptyList()))
+  val state = remember(rest, collection) { rest.copy(drives = collection.drives) }
   val progress by context.app.progress.all.collectAsStateWithLifecycle()
-  val all = remember(state.drives, state.unreachable, state.pcs) { AllInOne(state) }
+  val all = collection.all
   // Screens on top of Home, oldest first: one of the constants above or a folder id.
   var stack by rememberSaveable { mutableStateOf(if (context.app.account.shouldAsk) listOf(ACCOUNT) else emptyList()) }
   val saved = rememberSaveableStateHolder()
@@ -219,7 +251,6 @@ private fun Screens() {
     val asking = scope.launch { players = withContext(Dispatchers.IO) { otherPlayers.installed() } }
     onPauseOrDispose { asking.cancel() }
   }
-  val movies by context.app.movies.all.collectAsStateWithLifecycle()
   val launcher = rememberLauncherForActivityResult(StartActivityForResult()) { otherPlayers.closed(it, context.app.progress) }
   fun playWith(player: OtherPlayer?, video: Video, fromStart: Boolean = false) {
     val copy = all.playable(video)
@@ -245,7 +276,7 @@ private fun Screens() {
     onPlay = { video, fromStart -> playWith(usualPlayer, video, fromStart) },
     onPlayWith = { toPlayWith = it },
   )
-  val films = remember(all, movies) { Films(all, movies) }
+  val films = collection.films
   fun openFilm(video: Video) = if (all.isFilm(video)) open(FILM + video.id) else play(video)
   BackHandler(enabled = stack.isNotEmpty()) { back() }
   val offered by context.app.torrents.offered.collectAsStateWithLifecycle()
