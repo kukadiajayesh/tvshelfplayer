@@ -38,7 +38,6 @@ import com.tv.shelf.player.data.Series
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.files.Entry
 import com.tv.shelf.player.files.isSound
-import com.tv.shelf.player.gdrive.DriveTree
 import com.tv.shelf.player.movies.Films
 import com.tv.shelf.player.movies.infoKey
 import com.tv.shelf.player.player.OtherPlayer
@@ -51,6 +50,7 @@ import com.tv.shelf.player.ui.AlbumScreen
 import com.tv.shelf.player.ui.Ambience
 import com.tv.shelf.player.ui.ConnectionScreen
 import com.tv.shelf.player.ui.DeleteDialog
+import com.tv.shelf.player.ui.DriveFolderScreen
 import com.tv.shelf.player.ui.DriveScreen
 import com.tv.shelf.player.ui.FileActions
 import com.tv.shelf.player.ui.FilesScreen
@@ -131,7 +131,6 @@ class MainActivity : ComponentActivity() {
     super.onStart()
     app.isInFront = true
     app.library.refreshIfStale()
-    app.drive.refreshIfStale()
   }
 
   override fun onStop() {
@@ -147,6 +146,8 @@ private const val NEW_PC = "new-pc"
 /** Followed by the id of a PC. */
 private const val PC = "pc-settings:"
 private const val DRIVE = "drive"
+/** Followed by the id of a folder in Google Drive, a line and its name. */
+private const val DRIVE_FOLDER = "drive-folder:"
 private const val PLAYER = "player"
 private const val ACCOUNT = "account"
 private const val TORRENT = "torrent"
@@ -166,7 +167,7 @@ private const val FILM = "film:"
 private fun Screens() {
   val context = LocalContext.current
   val library = context.app.library
-  val state by context.app.everything.collectAsStateWithLifecycle()
+  val state by context.app.library.state.collectAsStateWithLifecycle()
   val progress by context.app.progress.all.collectAsStateWithLifecycle()
   val all = remember(state.drives, state.unreachable, state.pcs) { AllInOne(state) }
   // Screens on top of Home, oldest first: one of the constants above or a folder id.
@@ -207,6 +208,8 @@ private fun Screens() {
     context.startActivity(PlayerActivity.intent(context, copy, fromStart))
   }
   fun play(video: Video) = playWith(usualPlayer, video)
+  /** From a folder. Nothing but the built-in player goes on to the next song. */
+  fun playFile(video: Video) = playWith(usualPlayer.takeIf { !video.isSound }, video)
   val playing = PlayActions(
     players, usualPlayer,
     onPlay = { video, fromStart -> playWith(usualPlayer, video, fromStart) },
@@ -241,10 +244,7 @@ private fun Screens() {
           onVideo = ::play,
           onFilm = ::openFilm,
           onSearch = { open(SEARCH) },
-          onRefresh = {
-            library.refresh()
-            context.app.drive.refresh()
-          },
+          onRefresh = library::refresh,
           onSettings = { open(SETTINGS) },
           onAddPc = { open(NEW_PC) },
           onDrive = { open(DRIVE) },
@@ -255,7 +255,7 @@ private fun Screens() {
       )
       SEARCH -> SearchScreen(state, all, films, progress, onSeries = { open(it.id) }, onFolder = { open(it.id) }, onVideo = ::openFilm)
       SETTINGS -> {
-        val drive by context.app.drive.state.collectAsStateWithLifecycle()
+        val drive by context.app.drive.status.collectAsStateWithLifecycle()
         SettingsScreen(state, drive, onPc = { open(PC + it.id) }, onAdd = { open(NEW_PC) }, onDrive = { open(DRIVE) }, player = usualPlayer?.label ?: APP_NAME, onPlayer = { open(PLAYER) }, onAccount = { open(ACCOUNT) })
       }
       NEW_PC -> ConnectionScreen(PcConfig(), { library.connect(it, isNew = true) }, onRemove = null, onDone = ::back)
@@ -263,8 +263,8 @@ private fun Screens() {
       GOOGLE_PHOTOS -> GooglePhotosScreen(context.app.gallery.google, onDone = ::back)
       TORRENT -> TorrentScreen(progress) { context.startActivity(PlayerActivity.intent(context, it)) }
       ACCOUNT -> AccountScreen(context.app.account, onDone = ::back)
-      DRIVE -> DriveScreen(context.app.drive, onDone = ::back)
-      FILES -> FilesScreen(onDrive = { open(BROWSE + it.id) }, onAddPc = { open(NEW_PC) })
+      DRIVE -> DriveScreen(context.app.drive, onFolder = { open("$DRIVE_FOLDER${it.id}|${it.name}") }, onPlay = ::playFile)
+      FILES -> FilesScreen(onDrive = { open(BROWSE + it.id) }, onGoogleDrive = { open(DRIVE) }, onAddPc = { open(NEW_PC) })
       PLAYER -> PlayersScreen("Video player", "Movies, episodes and clips open in the one you choose.", players, usualPlayer) {
         otherPlayers.preferred = it?.packageName
         back()
@@ -273,7 +273,7 @@ private fun Screens() {
         val series = remember(all, screen) { all.series.firstOrNull { it.id == screen } }
         if (series != null) SeriesScreen(series, all, progress, onVideo = ::play)
         // Nothing left of it since it was opened.
-        else if (!state.isScanning && !state.isDriveLoading) LaunchedEffect(Unit) { back() }
+        else if (!state.isScanning) LaunchedEffect(Unit) { back() }
       } else if (screen.startsWith(ALBUM)) {
         val gallery by context.app.gallery.state.collectAsStateWithLifecycle()
         val album = remember(gallery.albums, screen) { gallery.albums.firstOrNull { ALBUM + it.id == screen } }
@@ -283,9 +283,11 @@ private fun Screens() {
       } else if (screen.startsWith(BROWSE)) {
         FolderFilesScreen(
           remember(screen) { Entry.folderOf(screen.removePrefix(BROWSE)) },
-          // Nothing but the built-in player goes on to the next song.
-          FileActions(onFolder = { open(BROWSE + it.id) }, onPlay = { playWith(usualPlayer.takeIf { _ -> !it.isSound }, it) }, onPlayWith = if (players.isEmpty()) null else ({ open(PLAY_WITH + it.id) })),
+          FileActions(onFolder = { open(BROWSE + it.id) }, onPlay = ::playFile, onPlayWith = if (players.isEmpty()) null else ({ open(PLAY_WITH + it.id) })),
         )
+      } else if (screen.startsWith(DRIVE_FOLDER)) {
+        val (id, name) = screen.removePrefix(DRIVE_FOLDER).let { it.substringBefore('|') to it.substringAfter('|') }
+        DriveFolderScreen(id, name, onFolder = { open("$DRIVE_FOLDER${it.id}|${it.name}") }, onPlay = ::playFile)
       } else if (screen.startsWith(PC)) {
         // As it was when the screen opened: removing it must not close the screen before that is finished.
         val pc = remember { state.pcs.firstOrNull { PC + it.id == screen } }
@@ -295,19 +297,19 @@ private fun Screens() {
         val film = remember(all, screen) { (all.videos + state.videos).firstOrNull { FILM + it.id == screen } }
         val info = film?.let { movies[it.infoKey] }
         if (film != null) FilmScreen(film, info, all, films, progress, playing)
-        else if (!state.isScanning && !state.isDriveLoading) LaunchedEffect(Unit) { back() }
+        else if (!state.isScanning) LaunchedEffect(Unit) { back() }
       } else if (screen.startsWith(PLAY_WITH)) {
         val video = remember(all, screen) { (all.videos + state.videos + context.app.explorer.queueWith(screen.removePrefix(PLAY_WITH))).firstOrNull { PLAY_WITH + it.id == screen } }
         if (video != null) PlayersScreen("Play with", movies[video.infoKey]?.displayTitle ?: video.title.name, players, usualPlayer) {
           back()
           playWith(it, video)
         }
-        else if (!state.isScanning && !state.isDriveLoading) LaunchedEffect(Unit) { back() }
+        else if (!state.isScanning) LaunchedEffect(Unit) { back() }
       } else {
         val folder = remember(state.drives, screen) { state.folder(screen) }
         if (folder != null) {
           FolderScreen(folder, all, progress, onVideo = ::openFilm)
-        } else if (!(if (screen.startsWith(DriveTree.SHARE)) state.isDriveLoading else state.isScanning)) {
+        } else if (!state.isScanning) {
           // Deleted since it was opened.
           LaunchedEffect(Unit) { back() }
         }

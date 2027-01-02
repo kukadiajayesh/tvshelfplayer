@@ -4,23 +4,22 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.core.content.edit
 import android.os.SystemClock
-import com.tv.shelf.player.data.Drive
-import com.tv.shelf.player.data.SavedLibrary
+import com.tv.shelf.player.data.NaturalOrder
 import com.tv.shelf.player.data.Video
+import com.tv.shelf.player.files.Kind
 import java.io.IOException
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -28,55 +27,64 @@ sealed interface DriveStatus {
   data object Loading : DriveStatus
   data object Ready : DriveStatus
   /** The viewer has to pick a Google account or agree first; [prompt] opens Google's own screen for it. */
-  data class SignedOut(val prompt: PendingIntent, val wasConnected: Boolean) : DriveStatus
+  data class SignedOut(val prompt: PendingIntent) : DriveStatus
   data class Problem(val message: String) : DriveStatus
 }
 
-/** [drive] stays available while looking again, and when only that failed. */
-data class DriveState(val drive: Drive? = null, val status: DriveStatus = DriveStatus.Loading)
-
 /**
- * Reads the viewer's Google Drive with a Google account that is already on the TV.
- * Google Play services keeps the sign-in; the app itself stores no token.
+ * The viewer's Google Drive, with a Google account that is already on the TV. It is not searched: each folder is only asked
+ * for when somebody opens it. Google Play services keeps the sign-in; the app itself stores no token.
  */
-class GoogleDrive(context: Context, private val saved: SavedLibrary, private val scope: CoroutineScope) {
+class GoogleDrive(context: Context, private val scope: CoroutineScope) {
   private val google = GoogleAccess(context, READ_ONLY, "Google Drive")
-  private val mutableState = MutableStateFlow(DriveState(saved.load(OWNER).firstOrNull()))
-  val state: StateFlow<DriveState> = mutableState
-  private val prefs = context.getSharedPreferences("google-drive", Context.MODE_PRIVATE)
-  private var scan: Job? = null
-  private var lastScanAt = 0L
+  private val mutableStatus = MutableStateFlow<DriveStatus>(DriveStatus.Loading)
+  val status: StateFlow<DriveStatus> = mutableStatus
+  private var check: Job? = null
+  private var checkedAt = 0L
+  /** What was in the folders when somebody last looked, so that going back does not take time. */
+  private val listings = ConcurrentHashMap<String, List<DriveFile>>()
 
-  /** Looks when nothing has been loaded yet or the list is old. Cheap to call often. */
+  /** Finds out whether the app may read the Drive, if that is not known yet or long ago. Cheap to call often. */
   fun refreshIfStale() {
-    val old = lastScanAt == 0L || SystemClock.elapsedRealtime() - lastScanAt > STALE_MS
-    if (old && scan?.isActive != true) refresh()
+    val isOld = checkedAt == 0L || SystemClock.elapsedRealtime() - checkedAt > STALE_MS
+    if ((isOld || mutableStatus.value != DriveStatus.Ready) && check?.isActive != true) refresh()
   }
 
   fun refresh() {
-    scan?.cancel()
-    scan = scope.launch {
-      mutableState.update { it.copy(status = DriveStatus.Loading) }
-      try {
-        val drive = runInterruptible(Dispatchers.IO) { DriveTree.build(listFiles(), rootId()) }
-        mutableState.value = DriveState(drive, DriveStatus.Ready)
-        lastScanAt = SystemClock.elapsedRealtime()
-        prefs.edit { putBoolean(CONNECTED, true) }
-        withContext(Dispatchers.IO) { saved.save(OWNER, listOf(drive)) }
-      } catch (e: SignInNeeded) {
-        ensureActive()
-        // The next account may be another one.
-        withContext(Dispatchers.IO) { saved.clear() }
-        mutableState.value = DriveState(null, DriveStatus.SignedOut(e.prompt, prefs.getBoolean(CONNECTED, false)))
-      } catch (e: IOException) {
-        // A newer refresh interrupts this one; that is not a problem to show.
-        ensureActive()
-        mutableState.update { it.copy(status = DriveStatus.Problem(google.explain(e))) }
-      } catch (e: JSONException) {
-        ensureActive()
-        mutableState.update { it.copy(status = DriveStatus.Problem("Google Drive sent an answer this app does not understand.")) }
-      }
+    check?.cancel()
+    check = scope.launch {
+      if (mutableStatus.value != DriveStatus.Ready) mutableStatus.value = DriveStatus.Loading
+      // The next account may be another one.
+      listings.clear()
+      if (list(DriveTree.ROOT).isSuccess) checkedAt = SystemClock.elapsedRealtime()
     }
+  }
+
+  fun known(folder: String): List<DriveFile>? = listings[folder]
+
+  /** Everything right in [folder], the folders first. What goes wrong has a message for the viewer, and [status] knows it too. */
+  suspend fun list(folder: String): Result<List<DriveFile>> = try {
+    val files = runInterruptible(Dispatchers.IO) { ask(folder) }
+    listings[folder] = files
+    mutableStatus.value = DriveStatus.Ready
+    Result.success(files)
+  } catch (e: SignInNeeded) {
+    currentCoroutineContext().ensureActive()
+    listings.clear()
+    mutableStatus.value = DriveStatus.SignedOut(e.prompt)
+    Result.failure(IOException("Google Drive needs you to sign in again."))
+  } catch (e: IOException) {
+    // A newer look interrupts this one; that is not a problem to show.
+    currentCoroutineContext().ensureActive()
+    failed(if (e is HttpError && e.status == 404) "This folder is not there any more." else google.explain(e), isGone = e is HttpError && e.status == 404)
+  } catch (e: JSONException) {
+    failed("Google Drive sent an answer this app does not understand.")
+  }
+
+  /** Once it has worked, a single folder that fails says so itself. */
+  private fun failed(message: String, isGone: Boolean = false): Result<List<DriveFile>> {
+    if (!isGone && mutableStatus.value != DriveStatus.Ready) mutableStatus.value = DriveStatus.Problem(message)
+    return Result.failure(IOException(message))
   }
 
   fun signInProblem(data: Intent?): String? = google.signInProblem(data)
@@ -94,15 +102,15 @@ class GoogleDrive(context: Context, private val saved: SavedLibrary, private val
     return get(url)
   }
 
-  private fun rootId(): String = JSONObject(get("$FILES/root?fields=id").decodeToString()).getString("id")
+  /** All of a file, from the path of a video or photo. */
+  suspend fun read(path: String): ByteArray = runInterruptible(Dispatchers.IO) { get(mediaUri(path).toString()) }
 
-  /** Everything at once: asking folder by folder would take minutes on a large Drive. */
-  private fun listFiles(): List<DriveFile> = buildList {
+  private fun ask(folder: String): List<DriveFile> = buildList {
     var page: String? = null
     do {
       val url = Uri.parse(FILES).buildUpon()
-        .appendQueryParameter("q", "trashed = false and not mimeType contains 'image/' and not mimeType contains 'audio/'")
-        .appendQueryParameter("fields", "nextPageToken,files(id,name,mimeType,parents,size,createdTime,thumbnailLink)")
+        .appendQueryParameter("q", "'${folder.filter { it.isLetterOrDigit() || it in "-_" }}' in parents and trashed = false")
+        .appendQueryParameter("fields", "nextPageToken,files(id,name,mimeType,parents,size,createdTime,thumbnailLink,shortcutDetails(targetId,targetMimeType))")
         .appendQueryParameter("pageSize", "1000")
         .apply { page?.let { appendQueryParameter("pageToken", it) } }
         .build()
@@ -111,15 +119,15 @@ class GoogleDrive(context: Context, private val saved: SavedLibrary, private val
       for (i in 0 until files.length()) add(files.getJSONObject(i).toDriveFile())
       page = answer.optString("nextPageToken").ifEmpty { null }
     } while (page != null)
-  }
+  }.sortedWith(compareByDescending<DriveFile> { it.kind == Kind.Folder }.thenBy(NaturalOrder) { it.name })
 
   private fun JSONObject.toDriveFile() = DriveFile(
-    id = getString("id"),
+    // A shortcut stands for what it leads to.
+    id = optJSONObject("shortcutDetails")?.optString("targetId")?.ifEmpty { null } ?: getString("id"),
     name = getString("name"),
-    mimeType = getString("mimeType"),
+    mimeType = optJSONObject("shortcutDetails")?.optString("targetMimeType")?.ifEmpty { null } ?: getString("mimeType"),
     parentId = optJSONArray("parents")?.optString(0),
     sizeBytes = optLong("size"),
-    // The upload; an old film added today belongs under "Recently added".
     modifiedMillis = runCatching { Instant.parse(getString("createdTime")).toEpochMilli() }.getOrDefault(0),
     thumbnailUrl = optString("thumbnailLink").ifEmpty { null },
   )
@@ -127,11 +135,9 @@ class GoogleDrive(context: Context, private val saved: SavedLibrary, private val
   private fun get(url: String): ByteArray = google.fetch(url)
 
   companion object {
-    private const val OWNER = "google-drive"
-    private const val CONNECTED = "connected"
     private const val STALE_MS = 5 * 60_000L
     private const val FILES = "https://www.googleapis.com/drive/v3/files"
-    private const val READ_ONLY = "https://www.googleapis.com/auth/drive.readonly"
+    const val READ_ONLY = "https://www.googleapis.com/auth/drive.readonly"
 
     fun mediaUri(path: String): Uri =
       Uri.parse(FILES).buildUpon().appendPath(DriveTree.fileId(path)).appendQueryParameter("alt", "media").build()

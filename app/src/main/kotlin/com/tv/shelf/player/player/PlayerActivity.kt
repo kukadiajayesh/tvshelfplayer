@@ -111,7 +111,7 @@ class PlayerActivity : ComponentActivity() {
     super.onCreate(savedInstanceState)
     currentId = savedInstanceState?.getString(EXTRA_VIDEO) ?: intent.getStringExtra(EXTRA_VIDEO).orEmpty()
     isFromStart = savedInstanceState == null && intent.getBooleanExtra(EXTRA_FROM_START, false)
-    val library = app.everything.value
+    val library = app.library.state.value
     val fromTorrent = app.torrents.queueWith(currentId)
     val inLibrary = library.videos.firstOrNull { it.id == currentId }
     // Anywhere else on a PC, or music.
@@ -375,7 +375,7 @@ class PlayerActivity : ComponentActivity() {
       val isConnection = error.errorCode in 2000..2999
       val needsSignIn = generateSequence<Throwable>(error) { it.cause }.take(20).any { it is SignInNeeded }
       val video = queue.firstOrNull { it.id == currentId }
-      val hasDriveCopy = isConnection && video?.isOnGoogleDrive == false && AllInOne(app.everything.value).copyOf(video) != null
+      val hasDriveCopy = isConnection && video?.isOnGoogleDrive == false && AllInOne(app.library.state.value).copyOf(video) != null
       if (hasDriveCopy) app.library.markUnreachable(video)
       showMessage(
         if (hasDriveCopy) "The PC is not answering. Press Back and choose this video again to play it from Google Drive."

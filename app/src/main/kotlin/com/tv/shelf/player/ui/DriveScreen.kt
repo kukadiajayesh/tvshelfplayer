@@ -36,34 +36,32 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import com.tv.shelf.player.data.Video
+import com.tv.shelf.player.gdrive.DriveFile
 import com.tv.shelf.player.gdrive.DriveStatus
+import com.tv.shelf.player.gdrive.DriveTree
 import com.tv.shelf.player.gdrive.GoogleDrive
 
-/** Connects Google Drive, or says how that is going. Its videos appear on Home. */
+/** The top folder of Google Drive, or what is needed before it can be opened. */
 @Composable
-fun DriveScreen(drive: GoogleDrive, onDone: () -> Unit) {
-  val state by drive.state.collectAsStateWithLifecycle()
+fun DriveScreen(drive: GoogleDrive, onFolder: (DriveFile) -> Unit, onPlay: (Video) -> Unit) {
+  val status by drive.status.collectAsStateWithLifecycle()
   var signInProblem by remember { mutableStateOf<String?>(null) }
   val signIn = rememberLauncherForActivityResult(StartIntentSenderForResult()) {
     signInProblem = drive.signInProblem(it.data)
     drive.refresh()
   }
+  LaunchedEffect(Unit) { drive.refreshIfStale() }
+  if (status == DriveStatus.Ready) return DriveFolderScreen(DriveTree.ROOT, "Google Drive", onFolder, onPlay)
 
   MessageSheet {
-    when (val status = state.status) {
-      DriveStatus.Loading -> Message(Icons.Cloud, "Looking for videos", "This can take a moment the first time.", isWaiting = true)
-      DriveStatus.Ready -> {
-        val count = state.drive?.downloads?.videoCount ?: 0
-        Message(
-          Icons.Check, "Google Drive is connected",
-          if (count == 0) "There are no videos in My Drive yet." else "${videoCount(count)} from Google Drive ${if (count == 1) "is" else "are"} on the home screen.", "Done", onDone,
-        )
-      }
-      is DriveStatus.Problem -> Message(Icons.Alert, "Google Drive did not answer", status.message, "Try again", drive::refresh)
+    when (val now = status) {
+      DriveStatus.Loading, DriveStatus.Ready -> Message(Icons.Cloud, "Opening Google Drive", "This only takes a moment.", isWaiting = true)
+      is DriveStatus.Problem -> Message(Icons.Alert, "Google Drive did not answer", now.message, "Try again", drive::refresh)
       is DriveStatus.SignedOut -> Message(
-        if (signInProblem != null) Icons.Alert else Icons.Cloud, "Add Google Drive",
-        signInProblem ?: "Its videos appear on the home screen beside the ones from your PCs.", "Sign in with Google",
-        { signIn.launch(IntentSenderRequest.Builder(status.prompt.intentSender).build()) },
+        if (signInProblem != null) Icons.Alert else Icons.Cloud, "Open Google Drive",
+        signInProblem ?: "Go through your folders, and play the videos, music and photos in them.", "Sign in with Google",
+        { signIn.launch(IntentSenderRequest.Builder(now.prompt.intentSender).build()) },
         facts = listOf(Icons.User to "Uses the Google account on this device", Icons.Check to "Can read your files, never change them"),
       )
     }

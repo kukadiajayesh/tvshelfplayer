@@ -53,8 +53,6 @@ import com.tv.shelf.player.app
 import com.tv.shelf.player.data.LibraryState
 import com.tv.shelf.player.data.PcConfig
 import com.tv.shelf.player.data.PcShare
-import com.tv.shelf.player.data.isOnGoogleDrive
-import com.tv.shelf.player.gdrive.DriveState
 import com.tv.shelf.player.gdrive.DriveStatus
 
 /** One line of the settings. [short] stands in the list, [status] and [about] say it in full. */
@@ -68,7 +66,7 @@ private class Setting(
 
 /** Everything the videos come from: each PC, Google Drive, and the way to add another PC. Also what plays them. */
 @Composable
-fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> Unit, onAdd: () -> Unit, onDrive: () -> Unit, player: String, onPlayer: () -> Unit, onAccount: () -> Unit) {
+fun SettingsScreen(state: LibraryState, drive: DriveStatus, onPc: (PcConfig) -> Unit, onAdd: () -> Unit, onDrive: () -> Unit, player: String, onPlayer: () -> Unit, onAccount: () -> Unit) {
   val focus = rememberFocusMemory(
     state.pcs.firstOrNull()?.let { "pc|${it.id}" } ?: "add",
     // The one that was open may have been removed.
@@ -76,7 +74,7 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
   )
   val pcs = state.pcs.map { pc ->
     val problem = state.problems[pc.id]
-    val count = state.drives.filter { PcShare.pcId(it.share) == pc.id && !it.downloads.isOnGoogleDrive }.sumOf { it.downloads.videoCount }
+    val count = state.drives.filter { PcShare.pcId(it.share) == pc.id }.sumOf { it.downloads.videoCount }
     val skipped = state.skipped[pc.id]?.let { "Skipped: ${it.joinToString()}." }
     val address = "At ${pc.host}" + if (pc.username.isNotBlank()) ", signed in as ${pc.username}." else "."
     Setting(
@@ -87,26 +85,26 @@ fun SettingsScreen(state: LibraryState, drive: DriveState, onPc: (PcConfig) -> U
     ) { onPc(pc) }
   }
   val add = Setting("add", Icons.Plus, "Add a PC", "", "Another computer on this network", "You need its IP address and the account you sign in to Windows with.", onClick = onAdd)
-  val driveProblem = (drive.status as? DriveStatus.Problem)?.message
-  val driveCount = videoCount(drive.drive?.downloads?.videoCount ?: 0)
+  val app = LocalContext.current.app
+  LaunchedEffect(Unit) { app.drive.refreshIfStale() }
+  val driveProblem = (drive as? DriveStatus.Problem)?.message
   val google = Setting(
     "drive", Icons.Cloud, "Google Drive",
-    when (drive.status) {
+    when (drive) {
       DriveStatus.Loading -> "Checking…"
-      DriveStatus.Ready -> driveCount
+      DriveStatus.Ready -> "Connected"
       is DriveStatus.SignedOut -> "Not connected"
       is DriveStatus.Problem -> "Not working"
     },
-    when (drive.status) {
+    when (drive) {
       DriveStatus.Loading -> "Checking…"
-      DriveStatus.Ready -> "Connected, $driveCount"
+      DriveStatus.Ready -> "Connected"
       is DriveStatus.SignedOut -> "Not connected"
       is DriveStatus.Problem -> driveProblem.orEmpty()
     },
-    "Uses the Google account on this device. The app can read your files, never change them.", driveProblem != null, onClick = onDrive,
+    "Open it folder by folder, here or in Files. The app can read your files, never change them.", driveProblem != null, onClick = onDrive,
   )
   val playing = Setting("player", Icons.Film, "Video player", player, if (player == APP_NAME) "$player, built in" else player, "What opens when you play something. Other players on this device work too.", onClick = onPlayer)
-  val app = LocalContext.current.app
   val viewer = if (app.account.isAvailable) accountSetting(app.account, onAccount) else null
   val look = app.look
   val isForced = look.isGlassForced

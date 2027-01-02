@@ -37,7 +37,6 @@ import com.tv.shelf.player.data.PcShare
 import com.tv.shelf.player.data.Progress
 import com.tv.shelf.player.data.Series
 import com.tv.shelf.player.data.Video
-import com.tv.shelf.player.data.isOnGoogleDrive
 import com.tv.shelf.player.movies.Films
 
 /** What can be done from Home. */
@@ -125,14 +124,12 @@ fun RecentCard(item: Any, home: HomeContent, actions: HomeActions, modifier: Mod
 class SourceNews(val text: String, val isProblem: Boolean, val isBusy: Boolean, val short: String = text)
 
 val LibraryState.news: SourceNews get() {
-  val (drive, onPcs) = drives.partition { it.downloads.isOnGoogleDrive }
-  val found = onPcs.map { PcShare.pcId(it.share) }.toSet()
-  val names = pcs.filter { it.id in found }.map { it.name.ifBlank { if (pcs.size == 1) "Your PC" else it.host } } + listOf("Google Drive").filter { drive.isNotEmpty() }
-  val problem = error ?: driveProblem ?: skipped.values.flatten().takeIf { it.isNotEmpty() }?.let { "Skipped: ${it.joinToString()}" }
+  val found = drives.map { PcShare.pcId(it.share) }.toSet()
+  val names = pcs.filter { it.id in found }.map { it.name.ifBlank { if (pcs.size == 1) "Your PC" else it.host } }
+  val problem = error ?: skipped.values.flatten().takeIf { it.isNotEmpty() }?.let { "Skipped: ${it.joinToString()}" }
   return when {
-    // Without a connected Drive that is only a quick look whether there is one.
-    isScanning || isDriveLoading && drive.isNotEmpty() -> SourceNews("Looking for new videos…", isProblem = false, isBusy = true, "Looking…")
-    problem != null -> SourceNews(problem, isProblem = true, isBusy = false, if (error != null) "Not connected" else if (driveProblem != null) "Google Drive" else "Drives skipped")
+    isScanning -> SourceNews("Looking for new videos…", isProblem = false, isBusy = true, "Looking…")
+    problem != null -> SourceNews(problem, isProblem = true, isBusy = false, if (error != null) "Not connected" else "Drives skipped")
     else -> SourceNews(if (names.size < 2) names.joinToString() else "${names.dropLast(1).joinToString()} and ${names.last()}", isProblem = false, isBusy = false)
   }
 }
@@ -160,8 +157,8 @@ private fun HomeMessage(state: LibraryState, actions: HomeActions) {
       }
       error == null || state.isScanning -> {
         Waiting()
-        Words("Finding your videos", "Looking on ${state.pcs.joinToString { it.label }}. The first time can take a moment. Google Drive works without waiting for it.", Modifier.padding(top = 30.dp))
-        PillButton("Add Google Drive", actions.onDrive, Modifier.padding(top = 34.dp).focusRequester(first))
+        Words("Finding your videos", "Looking on ${state.pcs.joinToString { it.label }}. The first time can take a moment. You can open Google Drive meanwhile.", Modifier.padding(top = 30.dp))
+        PillButton("Open Google Drive", actions.onDrive, Modifier.padding(top = 34.dp).focusRequester(first))
       }
       else -> {
         Words("No videos to show", error)

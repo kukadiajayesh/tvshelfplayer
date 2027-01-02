@@ -13,13 +13,10 @@ import com.tv.shelf.player.account.SettingsTable
 import com.tv.shelf.player.data.AllInOne
 import com.tv.shelf.player.data.ConfigStore
 import com.tv.shelf.player.data.LibraryRepository
-import com.tv.shelf.player.data.LibraryState
 import com.tv.shelf.player.data.ProgressStore
 import com.tv.shelf.player.data.SavedLibrary
 import com.tv.shelf.player.data.ThumbnailLoader
-import com.tv.shelf.player.gdrive.DriveState
 import com.tv.shelf.player.files.Explorer
-import com.tv.shelf.player.gdrive.DriveStatus
 import com.tv.shelf.player.gdrive.GoogleDrive
 import com.tv.shelf.player.movies.ArtLoader
 import com.tv.shelf.player.movies.Gemini
@@ -36,37 +33,19 @@ import com.tv.shelf.player.ui.LookChoice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class TvShelfPlayerApp : Application() {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
   val library by lazy { LibraryRepository(ConfigStore(this), SavedLibrary(filesDir.resolve("pc-library")), scope) }
   val progress by lazy { ProgressStore(this) }
-  val drive by lazy { GoogleDrive(this, SavedLibrary(filesDir.resolve("drive-library")), scope) }
-  /** The drives of all PCs with Google Drive as one more. */
-  val everything: StateFlow<LibraryState> by lazy {
-    fun merge(pc: LibraryState, drive: DriveState) = pc.copy(
-      drives = pc.drives + listOfNotNull(drive.drive),
-      isDriveLoading = drive.status == DriveStatus.Loading,
-      driveProblem = when (val status = drive.status) {
-        is DriveStatus.Problem -> status.message
-        is DriveStatus.SignedOut -> "Google Drive needs you to sign in again.".takeIf { status.wasConnected }
-        else -> null
-      },
-    )
-    combine(library.state, drive.state, ::merge)
-      .stateIn(scope, SharingStarted.Eagerly, merge(library.state.value, drive.state.value))
-  }
+  val drive by lazy { GoogleDrive(this, scope) }
   val thumbnails by lazy { ThumbnailLoader(cacheDir.resolve("stills"), drive) { share, path -> library.open(share, path) } }
 
   val look by lazy { LookChoice(getSharedPreferences("looks", MODE_PRIVATE)) }
-  val gallery by lazy { Gallery(library, GooglePhotos(this, filesDir.resolve("google-photos"), scope), scope, cacheDir.resolve("photos")) }
+  val gallery by lazy { Gallery(library, GooglePhotos(this, filesDir.resolve("google-photos"), scope), drive, scope, cacheDir.resolve("photos")) }
   val explorer by lazy { Explorer(this, library, progress, gallery, drive, torrents, scope) }
   val account by lazy {
     Account(this, scope) { memory ->
@@ -110,10 +89,12 @@ class TvShelfPlayerApp : Application() {
     })
     scope.launch {
       // Every change of the collection may bring new films. The newest state is all that counts.
-      everything.distinctUntilChangedBy { it.drives }.collectLatest { movies.lookUp(Subjects.of(AllInOne(it))) }
+      library.state.distinctUntilChangedBy { it.drives }.collectLatest { movies.lookUp(Subjects.of(AllInOne(it))) }
     }
     // Stills from before SoftwareFrame, some of them with green stripes.
     scope.launch(Dispatchers.IO) { cacheDir.resolve("thumbnails").deleteRecursively() }
+    // The list of all files in Google Drive, from when the app still searched it.
+    scope.launch(Dispatchers.IO) { filesDir.resolve("drive-library").deleteRecursively() }
   }
 }
 

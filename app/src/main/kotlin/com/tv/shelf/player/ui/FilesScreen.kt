@@ -49,11 +49,14 @@ import com.tv.shelf.player.files.Place
 import com.tv.shelf.player.files.Room
 import com.tv.shelf.player.files.Work
 import com.tv.shelf.player.files.fileCount
+import com.tv.shelf.player.gdrive.DriveStatus
 import kotlinx.coroutines.delay
 
-/** All PCs with their drives: where the file explorer begins. */
+private const val GOOGLE = "google-drive"
+
+/** All PCs with their drives, and Google Drive: where the file explorer begins. */
 @Composable
-fun FilesScreen(onDrive: (Entry) -> Unit, onAddPc: () -> Unit) {
+fun FilesScreen(onDrive: (Entry) -> Unit, onGoogleDrive: () -> Unit, onAddPc: () -> Unit) {
   val explorer = LocalContext.current.app.explorer
   val places by explorer.places.collectAsStateWithLifecycle()
   val work by explorer.work.collectAsStateWithLifecycle()
@@ -62,7 +65,10 @@ fun FilesScreen(onDrive: (Entry) -> Unit, onAddPc: () -> Unit) {
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   LaunchedEffect(lifecycle, pcs) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { explorer.findPlaces() } }
   val drives = places.flatMap { it.drives.orEmpty() }
-  val focus = rememberFocusMemory(drives.firstOrNull()?.drive?.id, exists = { key -> drives.any { it.drive.id == key } })
+  val focus = rememberFocusMemory(drives.firstOrNull()?.drive?.id, exists = { key -> key == GOOGLE || drives.any { it.drive.id == key } })
+  val drive = LocalContext.current.app.drive
+  LaunchedEffect(Unit) { drive.refreshIfStale() }
+  val google by drive.status.collectAsStateWithLifecycle()
 
   AmbientBackground()
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -85,6 +91,16 @@ fun FilesScreen(onDrive: (Entry) -> Unit, onAddPc: () -> Unit) {
       }
       work?.let { WorkBar(it, Modifier.padding(top = 20.dp)) }
       places.forEach { place -> key(place.pc.id) { PlaceList(place, focus, isAlone = places.size == 1, onDrive) } }
+      PanelList(Modifier.padding(top = 26.dp)) {
+        Pressable(onGoogleDrive, Modifier.fillMaxWidth().heightIn(min = 72.dp).remembered(focus, GOOGLE), rowShape(0, 1), rest = Panel.List.takeIf { Look.isMaterial }, lift = 1.03f) {
+          Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+            Icon(Icons.Cloud, null, Modifier.size(28.dp))
+            Text("Google Drive", Modifier.weight(1f), style = Type.Row)
+            if (google is DriveStatus.SignedOut) Text("Not connected", style = Type.Note)
+            Icon(Icons.Forward, null, Modifier.size(18.dp))
+          }
+        }
+      }
     }
     if (layout.isNarrow) BackButton(Modifier.align(Alignment.TopStart))
   }

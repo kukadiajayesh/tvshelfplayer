@@ -10,7 +10,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 
 ## What it does
 
-- **Finds your videos** in the Downloads folder of every shared drive, on one or several PCs, and in Google Drive. A video that is on a PC and in Google Drive shows up once.
+- **Finds your videos** in the Downloads folder of every shared drive, on one or several PCs.
 - **Sorts them** into films, series with seasons, and folders. Copies of the same film share one page.
 - **Shows descriptions, pictures and ratings** from TMDB, if you add a key.
 - **Remembers where you stopped,** and which subtitles and sound you chose.
@@ -19,6 +19,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 - **Plays torrents** while they are still downloading, from a magnet link or a `.torrent` file, or keeps them on a list to watch later.
 - **Follows your Google account,** if you set that up: the torrents to watch later, your settings, your PCs and where you stopped are the same on all your devices.
 - **Plays in other apps** such as VLC, if you prefer.
+- **Opens Google Drive** folder by folder, in **Files**, and plays the videos, music and photos in it. It is not searched, and nothing in it can be changed.
 - **Explores all files** on the drives your PCs share: open, copy, move, rename and delete them, make folders, search, and save them on the device or add files from it.
 - **Edits videos** in the file explorer: convert them to H.264 or H.265 and to a smaller picture, extract the sound, split them, join several, and remove noise from picture and sound. The new video lies beside the old one, which stays as it is.
 - **Shows your photos** from the PCs as albums, with a slideshow, and the ones you pick from Google Photos.
@@ -121,7 +122,7 @@ Copy `connection.properties.example` to `connection.properties` and fill in what
 
 ### Optional: Google Drive and Google Photos
 
-Signing in needs a Google Cloud project of your own, with the Drive API turned on and an Android OAuth client for the package `com.tv.shelf.player` and the fingerprint of your signing key. The app asks for read-only access.
+Signing in needs a Google Cloud project of your own, with the Drive API turned on and an Android OAuth client for the package `com.tv.shelf.player` and the fingerprint of your signing key. Under [Data access](https://console.cloud.google.com/auth/scopes), add `https://www.googleapis.com/auth/drive.readonly` and `https://www.googleapis.com/auth/photospicker.mediaitems.readonly`: the app asks for read-only access. New settings can take a few hours to work.
 
 For Google Photos, also turn on the **Google Photos Picker API** in the same project. Google does not let apps look through somebody's photos or albums any more. You pick photos in Google Photos instead, on a TV by scanning a code with your phone, and the app copies those to the device: up to 500 at a time.
 

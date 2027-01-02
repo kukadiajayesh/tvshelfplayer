@@ -113,8 +113,9 @@ class FileActions(val onFolder: (Entry) -> Unit, val onPlay: (Video) -> Unit, /*
 
 val KeyEvent.isOk get() = key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter
 
-val Entry.sign: ImageVector get() = when (kind) {
-  Kind.Folder -> if (path.isEmpty()) Icons.Drive else Icons.Folder
+val Entry.sign: ImageVector get() = if (isFolder && path.isEmpty()) Icons.Drive else kind.sign
+val Kind.sign: ImageVector get() = when (this) {
+  Kind.Folder -> Icons.Folder
   Kind.Video -> Icons.Film
   Kind.Sound -> Icons.Music
   Kind.Photo -> Icons.Photos

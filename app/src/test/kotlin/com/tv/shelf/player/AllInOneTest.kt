@@ -9,6 +9,7 @@ import com.tv.shelf.player.data.Progress
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.data.VideoTitle
 import com.tv.shelf.player.gdrive.DriveFile
+import com.tv.shelf.player.files.Kind
 import com.tv.shelf.player.gdrive.DriveTree
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -130,5 +131,17 @@ class AllInOneTest {
     val film = pc.downloads.videos.single()
     val newer = Progress(60_000, 100_000, updatedAt = 2)
     assertEquals(newer, all.progress(film, mapOf(film.id to Progress(20_000, 100_000, 1), all.copyOf(film)!!.id to newer)))
+  }
+
+  @Test fun opensAFolderOfGoogleDrive() {
+    val files = listOf(
+      folder("Trip"), file("Film.2020.mkv"), file("Film.2020.en.srt", type = "application/x-subrip"), file("clip", type = "video/mp4"), file("song.mp3", type = "audio/mpeg"), file("odd.flac", type = "application/octet-stream"),
+      file("a.jpg", type = "image/jpeg"), file("Plan", type = "application/vnd.google-apps.document"), file("x.zip", type = "application/zip"),
+    )
+    assertEquals(listOf(Kind.Folder, Kind.Video, Kind.Text, Kind.Video, Kind.Sound, Kind.Sound, Kind.Photo, Kind.Document, Kind.Archive), files.map { it.kind })
+    val videos = DriveTree.videosIn(files)
+    assertEquals(listOf("id-Film.2020.mkv", "id-clip").map { it.substringBefore('.') }, videos.map { DriveTree.fileId(it.path) })
+    assertEquals(listOf(1, 0), videos.map { it.subtitles.size })
+    assertEquals(listOf("song", "odd"), DriveTree.soundsIn(files).map { it.title.name })
   }
 }

@@ -4,6 +4,8 @@ import android.os.SystemClock
 import com.tv.shelf.player.data.LibraryRepository
 import com.tv.shelf.player.data.PcConfig
 import com.tv.shelf.player.data.PcShare
+import com.tv.shelf.player.gdrive.DriveTree
+import com.tv.shelf.player.gdrive.GoogleDrive
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -24,11 +26,15 @@ import kotlinx.coroutines.withContext
 data class GalleryState(val albums: List<Album> = emptyList(), val isLooking: Boolean = false, val silent: List<String> = emptyList(), val refused: List<String> = emptyList())
 
 /** All albums of all PCs, and what was picked from Google Photos. The PCs are only looked for once the viewer opens the gallery, and not again for a while. */
-class Gallery(private val library: LibraryRepository, val google: GooglePhotos, private val scope: CoroutineScope, cache: File) {
+class Gallery(private val library: LibraryRepository, val google: GooglePhotos, drive: GoogleDrive, private val scope: CoroutineScope, cache: File) {
   private val mutableState = MutableStateFlow(GalleryState())
   val state: StateFlow<GalleryState> = mutableState
   val loader = PhotoLoader(cache) { photo ->
-    if (photo.share == PICKED_SHARE) withContext(Dispatchers.IO) { File(photo.path).readBytes() } else library.read(photo.share, photo.path, LARGEST)
+    when (photo.share) {
+      PICKED_SHARE -> withContext(Dispatchers.IO) { File(photo.path).readBytes() }
+      DriveTree.SHARE -> drive.read(photo.path)
+      else -> library.read(photo.share, photo.path, LARGEST)
+    }
   }
   private var look: Job? = null
   private var lookedAt = 0L

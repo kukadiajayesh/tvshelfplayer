@@ -52,8 +52,6 @@ data class LibraryState(
   val problems: Map<String, String> = emptyMap(),
   /** The PCs that did not answer last time, by id. Unlike [problems], it stays while a new scan runs. */
   val unreachable: Set<String> = emptySet(),
-  val isDriveLoading: Boolean = false,
-  val driveProblem: String? = null,
   /** Drives that could not be opened, with the reason, by the id of their PC. */
   val skipped: Map<String, List<String>> = emptyMap(),
 ) {
