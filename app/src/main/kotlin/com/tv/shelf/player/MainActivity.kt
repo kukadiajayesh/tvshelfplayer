@@ -77,6 +77,7 @@ import com.tv.shelf.player.ui.LocalDelete
 import com.tv.shelf.player.ui.LocalLayout
 import com.tv.shelf.player.ui.LocalMovies
 import com.tv.shelf.player.ui.PlayActions
+import com.tv.shelf.player.ui.PlayWithDialog
 import com.tv.shelf.player.ui.PlayersScreen
 import com.tv.shelf.player.ui.SearchScreen
 import com.tv.shelf.player.ui.SeriesScreen
@@ -187,8 +188,6 @@ private const val FILES = "files"
 private const val BROWSE = "browse:"
 /** Followed by the id of an album. */
 private const val ALBUM = "album:"
-/** Followed by the id of the video to play. */
-private const val PLAY_WITH = "play-with:"
 /** Followed by a video id. No folder id starts like this: a share name cannot contain a colon. */
 private const val FILM = "film:"
 
@@ -240,11 +239,11 @@ private fun Screens() {
   fun play(video: Video) = playWith(usualPlayer, video)
   /** From a folder. Nothing but the built-in player goes on to the next song. */
   fun playFile(video: Video) = playWith(usualPlayer.takeIf { !video.isSound }, video)
+  var toPlayWith by remember { mutableStateOf<Video?>(null) }
   val playing = PlayActions(
     players, usualPlayer,
     onPlay = { video, fromStart -> playWith(usualPlayer, video, fromStart) },
-    onPlayIn = { player, video -> playWith(player, video) },
-    onPlayWith = { open(PLAY_WITH + it.id) },
+    onPlayWith = { toPlayWith = it },
   )
   val films = remember(all, movies) { Films(all, movies) }
   fun openFilm(video: Video) = if (all.isFilm(video)) open(FILM + video.id) else play(video)
@@ -254,6 +253,20 @@ private fun Screens() {
 
   var toDelete by remember { mutableStateOf<ToDelete?>(null) }
   toDelete?.let { DeleteDialog(it) { toDelete = null } }
+  toPlayWith?.let { video ->
+    // Nothing moves while the viewer is choosing. Of a file from anywhere else than the library there is only that one.
+    val copies = remember(video) { films.copiesOf(video, progress).takeIf { all -> all.any { it.id == video.id } } ?: listOf(video) }
+    var chosen by remember(video) { mutableIntStateOf(copies.indexOfFirst { it.id == video.id }) }
+    val order = remember(video) { otherPlayers.byPicks(players, usualPlayer) }
+    PlayWithDialog(
+      movies[video.infoKey]?.displayTitle ?: video.title.name, usualPlayer, order, otherPlayers.pickedOften(order),
+      copies.map { "${all.source(it)}, ${it.details}" }, chosen, onCopy = { chosen = it }, onClose = { toPlayWith = null },
+    ) {
+      otherPlayers.picked(it)
+      toPlayWith = null
+      playWith(it, copies[chosen])
+    }
+  }
 
   val screen = stack.lastOrNull() ?: HOME
   // Android hands the focus of a screen that disappears to the next one before its cards can notice,
@@ -305,7 +318,7 @@ private fun Screens() {
       }
       else -> if (screen.startsWith(Series.ID_PREFIX)) {
         val series = remember(all, screen) { all.series.firstOrNull { it.id == screen } }
-        if (series != null) SeriesScreen(series, all, progress, onVideo = ::play)
+        if (series != null) SeriesScreen(series, all, progress, onVideo = ::play, onPlayWith = if (players.isEmpty()) null else playing.onPlayWith)
         // Nothing left of it since it was opened.
         else if (!state.isScanning) LaunchedEffect(Unit) { back() }
       } else if (screen.startsWith(ALBUM)) {
@@ -317,7 +330,7 @@ private fun Screens() {
       } else if (screen.startsWith(BROWSE)) {
         FolderFilesScreen(
           remember(screen) { Entry.folderOf(screen.removePrefix(BROWSE)) },
-          FileActions(onFolder = { open(BROWSE + it.id) }, onPlay = ::playFile, onPlayWith = if (players.isEmpty()) null else ({ open(PLAY_WITH + it.id) })),
+          FileActions(onFolder = { open(BROWSE + it.id) }, onPlay = ::playFile, onPlayWith = if (players.isEmpty()) null else playing.onPlayWith),
         )
       } else if (screen.startsWith(DRIVE_FOLDER)) {
         val (id, name) = screen.removePrefix(DRIVE_FOLDER).let { it.substringBefore('|') to it.substringAfter('|') }
@@ -338,13 +351,6 @@ private fun Screens() {
         val film = remember(all, screen) { (all.videos + state.videos).firstOrNull { FILM + it.id == screen } }
         val info = film?.let { movies[it.infoKey] }
         if (film != null) FilmScreen(film, info, all, films, progress, playing)
-        else if (!state.isScanning) LaunchedEffect(Unit) { back() }
-      } else if (screen.startsWith(PLAY_WITH)) {
-        val video = remember(all, screen) { (all.videos + state.videos + context.app.explorer.queueWith(screen.removePrefix(PLAY_WITH))).firstOrNull { PLAY_WITH + it.id == screen } }
-        if (video != null) PlayersScreen("Play with", movies[video.infoKey]?.displayTitle ?: video.title.name, players, usualPlayer) {
-          back()
-          playWith(it, video)
-        }
         else if (!state.isScanning) LaunchedEffect(Unit) { back() }
       } else {
         val folder = remember(state.drives, screen) { state.folder(screen) }

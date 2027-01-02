@@ -27,6 +27,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -35,9 +36,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
@@ -55,9 +59,9 @@ private val Series.sections: List<Section>
   get() = seasons.map { (number, episodes) -> Section(if (number == 0) "Specials" else "Season $number", episodes.map { it.video }, episodes.map { "${it.number}. ${it.video.episodeName ?: "Episode ${it.number}"}" }) } +
     listOfNotNull(Section("Extras", extras, extras.map { it.title.name }).takeIf { it.videos.isNotEmpty() })
 
-/** A show, one season at a time, starting at the episode to watch next. */
+/** A show, one season at a time, starting at the episode to watch next. [onPlayWith] is missing if there is no other player. */
 @Composable
-fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>, onVideo: (Video) -> Unit) {
+fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>, onVideo: (Video) -> Unit, onPlayWith: ((Video) -> Unit)?) {
   val sections = remember(series) { series.sections }
   val next = remember { series.next { all.progress(it, progress) } }
   var season by rememberSaveable { mutableIntStateOf(sections.indexOfFirst { s -> s.videos.any { it.id == next.id } }.coerceAtLeast(0)) }
@@ -67,6 +71,10 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
   LaunchedEffect(picture) { if (picture != null) ambience.picture = picture }
   val shown = season.coerceAtMost(sections.lastIndex)
   val focus = rememberFocusMemory(next.id)
+  /** The episode whose menu is open, or was, while that goes away. */
+  var held by remember { mutableStateOf<Held?>(null) }
+  var isHeldOpen by remember { mutableStateOf(false) }
+  val delete = LocalDelete.current
 
   @Composable
   fun Seasons(modifier: Modifier) {
@@ -78,7 +86,8 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
   @Composable
   fun Facts(modifier: Modifier, isWide: Boolean) = Column(modifier) {
     About(info?.title ?: series.name, listOfNotNull(info?.year?.toString(), series.summary), info, isWide = isWide)
-    if (sections[shown].videos.any { it.isDeletable }) DeleteHint("an episode", Modifier.padding(top = 10.dp))
+    // Holding is nothing anybody would try by themselves.
+    if (onPlayWith != null || sections[shown].videos.any { it.isDeletable }) Text(if (LocalLayout.current.isTv) "Hold OK on an episode for more" else "Hold an episode for more", Modifier.padding(top = 10.dp), style = Type.Note, color = Quiet)
   }
 
   @Composable
@@ -86,7 +95,34 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
     val video = sections[shown].videos[index]
     val at = all.progress(video, progress)
     // The size tells two files of the same episode apart.
-    VideoCard(video, at, { onVideo(video) }, modifier, sections[shown].titles[index], listOfNotNull(at?.status(), video.details).joinToString(" · "), corner = 13.dp, onHold = holdToDelete(video, "${info?.title ?: series.name}, ${sections[shown].name}: ${sections[shown].titles[index]}"))
+    val title = sections[shown].titles[index]
+    val opener = remember { FocusRequester() }
+    var place by remember { mutableStateOf(Rect.Zero) }
+    val onHold = {
+      held = Held(video, "${info?.title ?: series.name}, ${sections[shown].name}: $title", title, place, opener)
+      isHeldOpen = true
+    }
+    VideoCard(
+      video, at, { onVideo(video) }, modifier.focusRequester(opener).onGloballyPositioned { place = it.boundsInRoot() }, title, listOfNotNull(at?.status(), video.details).joinToString(" · "), corner = 13.dp,
+      onHold = onHold.takeIf { onPlayWith != null || video.isDeletable },
+    )
+  }
+
+  @Composable
+  fun More() {
+    val it = held ?: return
+    fun then(action: () -> Unit) {
+      isHeldOpen = false
+      action()
+    }
+    Menu(
+      isHeldOpen, it.place, it.title,
+      listOfNotNull(
+        onPlayWith?.let { play -> Choice("Play with…") { then { play(it.video) } } },
+        Choice("Delete…") { then { delete(ToDelete(it.name, it.video)) } }.takeIf { _ -> it.video.isDeletable },
+      ),
+      onClose = { isHeldOpen = false }, it.opener, panel = Panel.OverFilm,
+    )
   }
 
   if (LocalLayout.current.isNarrow) {
@@ -117,6 +153,7 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
       TopEdge(isScrolled)
       BackButton(Modifier.align(Alignment.TopStart))
     }
+    More()
     return
   }
 
@@ -135,7 +172,10 @@ fun SeriesScreen(series: Series, all: AllInOne, progress: Map<String, Progress>,
       key(shown) { Episodes(sections[shown].videos, next.id, focus) { index, modifier -> Card(index, modifier) } }
     }
   }
+  More()
 }
+
+private class Held(val video: Video, val name: String, val title: String, val place: Rect, val opener: FocusRequester)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

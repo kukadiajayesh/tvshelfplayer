@@ -88,13 +88,15 @@ fun Menu(
       val menu = measurable.measure(Constraints(maxWidth = constraints.maxWidth, maxHeight = (room - edge.roundToPx()).coerceAtLeast(0)))
       layout(constraints.maxWidth, constraints.maxHeight) {
         val last = constraints.maxWidth - menu.width - edge.roundToPx()
-        menu.place((from.left.toInt() - 8.dp.roundToPx()).coerceAtMost(last).coerceAtLeast(0), if (isBelow) top else bottom - menu.height)
+        menu.place((from.left.toInt() - 8.dp.roundToPx()).coerceAtMost(last).coerceAtLeast(edge.roundToPx()), if (isBelow) top else bottom - menu.height)
       }
     }
   ) {
     val origin = if (isBelow) TransformOrigin(0.7f, 0f) else TransformOrigin(0.4f, 1f)
     AnimatedVisibility(isOpen, enter = scaleIn(settling(), 0.8f, origin) + fadeIn(tween(130)), exit = scaleOut(settling(), 0.8f, origin) + fadeOut(tween(150))) {
       val first = remember { FocusRequester() }
+      /** Whether OK was pressed in here. It may still be held down from opening the menu, and letting go of it then must not choose anything. */
+      val isPressed = remember { booleanArrayOf(false) }
       val start = choices.indexOfFirst { it.isChosen }.coerceAtLeast(0)
       LaunchedEffect(page) {
         // The choices of the page before must be gone, or Android hands the selection on after this.
@@ -103,7 +105,11 @@ fun Menu(
       }
       Column(
         Modifier.width(width).panel(panel, RoundedCornerShape(24.dp))
-          .focusProperties { onExit = { if (isOpenNow) cancelFocusChange() } }.focusGroup()
+          .focusProperties { onExit = { if (isOpenNow) cancelFocusChange() } }
+          .onPreviewKeyEvent {
+            if (it.type == KeyEventType.KeyDown && it.nativeKeyEvent.repeatCount == 0) isPressed[0] = true
+            it.isOk && !isPressed[0]
+          }.focusGroup()
           .verticalScroll(rememberScrollState()).padding(8.dp)
       ) {
         if (title != null) Text(title, Modifier.padding(horizontal = 14.dp, vertical = 8.dp), style = Type.Note, color = Quiet)

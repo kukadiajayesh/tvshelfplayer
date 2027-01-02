@@ -27,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -63,8 +62,6 @@ class PlayActions(
   val usual: OtherPlayer?,
   /** In the usual player. */
   val onPlay: (Video, fromStart: Boolean) -> Unit,
-  /** In this player; null is the app's own. */
-  val onPlayIn: (OtherPlayer?, Video) -> Unit,
   /** Asks for the player on a screen of its own. */
   val onPlayWith: (Video) -> Unit,
 )
@@ -106,13 +103,8 @@ private fun Modifier.reachesBelow(extra: Dp) = layout { measurable, constraints 
 @Composable
 private fun WideFilm(film: Video, info: MovieInfo?, copies: List<CopyText>, actions: PlayActions, picture: @Composable BoxScope.() -> Unit) {
   val first = remember { FocusRequester() }
-  val withButton = remember { FocusRequester() }
   FocusFirst(first)
   val layout = LocalLayout.current
-  var isMenuOpen by remember { mutableStateOf(false) }
-  /** Which copy the menu is about. */
-  var chosen by remember { mutableIntStateOf(0) }
-  var button by remember { mutableStateOf(Rect.Zero) }
   val delete = LocalDelete.current
   val name = nameAndYear(film, info).first
   val deletable = copies.filter { it.video.isDeletable }
@@ -131,10 +123,7 @@ private fun WideFilm(film: Video, info: MovieInfo?, copies: List<CopyText>, acti
             val best = copies.first()
             PillButton(if (best.left != null) "Resume, ${best.left}" else "Play", { actions.onPlay(best.video, false) }, Modifier.focusRequester(first), Icons.Play, isMain = true, height = 48.dp)
             if (best.left != null) PillButton("Start over", { actions.onPlay(best.video, true) }, height = 48.dp)
-            if (actions.others.isNotEmpty()) PillButton(
-              "Play with…", { isMenuOpen = !isMenuOpen }, height = 48.dp,
-              modifier = Modifier.focusRequester(withButton).onGloballyPositioned { button = it.boundsInRoot() },
-            )
+            if (actions.others.isNotEmpty()) PillButton("Play with…", { actions.onPlayWith(best.video) }, height = 48.dp)
             // With several copies it first has to be clear which one.
             if (deletable.isNotEmpty()) RoundButton(
               Icons.Trash, "Delete", { if (deletable.size == 1) delete(ToDelete(name, deletable.single().video)) else isDeleteOpen = !isDeleteOpen }, size = 48.dp,
@@ -156,20 +145,6 @@ private fun WideFilm(film: Video, info: MovieInfo?, copies: List<CopyText>, acti
       }
     }
   }, Modifier.fillMaxSize()) {
-    val copy = copies[chosen.coerceAtMost(copies.lastIndex)]
-    Menu(
-      isMenuOpen, button, title = "Play with",
-      choices = listOfNotNull(
-        // For another copy than the best one.
-        Choice("Copy: ${copy.source}, ${copy.video.details}", "Press to choose another") { chosen = (chosen + 1) % copies.size }.takeIf { copies.size > 1 },
-      ) + (listOf(null) + actions.others).map { player ->
-        Choice(player?.label ?: APP_NAME, player?.note.orEmpty(), isChosen = player == actions.usual) {
-          isMenuOpen = false
-          actions.onPlayIn(player, copy.video)
-        }
-      },
-      onClose = { isMenuOpen = false }, opener = withButton,
-    )
     Menu(
       isDeleteOpen, trash, title = "Delete which copy?",
       choices = deletable.map { doomed ->

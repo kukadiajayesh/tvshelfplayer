@@ -42,6 +42,16 @@ class OtherPlayers(private val context: Context, openFile: (share: String, path:
   /** The same whenever it changes, also from another device of the viewer. */
   val preference: Flow<String?> = prefs.changes().map { preferred }
 
+  /** How often the viewer picked each player for a single video, by package. */
+  private val picks = context.getSharedPreferences("player-picks", Context.MODE_PRIVATE)
+  /** Null for the built-in one. */
+  fun picked(player: OtherPlayer?) = keyOf(player).let { picks.edit { putInt(it, picks.getInt(it, 0) + 1) } }
+  /** The built-in player and [players], those first that were picked most. Without any picks that is the [usual] one. */
+  fun byPicks(players: List<OtherPlayer>, usual: OtherPlayer?): List<OtherPlayer?> = inOrder(players, usual, picks.all.mapValues { it.value as? Int ?: 0 })
+
+  /** How many at the start of [order] make up the group of those picked most. */
+  fun pickedOften(order: List<OtherPlayer?>) = often(order, picks.all.mapValues { it.value as? Int ?: 0 })
+
   private class Playing(val address: Uri, val videoId: String) { val since = SystemClock.elapsedRealtime() }
   private val playing = ArrayDeque<Playing>()
 
@@ -123,6 +133,16 @@ class OtherPlayers(private val context: Context, openFile: (share: String, path:
     private const val ANY_VIDEO = "video/*"
     private const val LOADED_BY_NOW_MS = 2 * 60_000L
     private const val VLC = "org.videolan.vlc"
+    /** No package can be called that. */
+    private const val BUILT_IN = "built-in"
+    private fun keyOf(player: OtherPlayer?) = player?.packageName ?: BUILT_IN
+
+    /** With the same number of [picks] the [usual] one comes first, then the built-in one, and the others as they are. */
+    fun inOrder(players: List<OtherPlayer>, usual: OtherPlayer?, picks: Map<String, Int>): List<OtherPlayer?> = (listOf(usual, null) + players).distinct().sortedByDescending { picks[keyOf(it)] ?: 0 }
+
+    /** At most [OFTEN], and none if there would be nothing left for the other group. */
+    fun often(order: List<OtherPlayer?>, picks: Map<String, Int>) = order.count { (picks[keyOf(it)] ?: 0) > 0 }.coerceAtMost(OFTEN).takeIf { it < order.size } ?: 0
+    private const val OFTEN = 3
 
     /** Position and duration that a player reported with [extra] after being open for [openMs], or null if it did not say anything useful. */
     fun watched(before: Progress?, isOk: Boolean, openMs: Long, extra: (String) -> Any?): Pair<Long, Long>? {

@@ -18,7 +18,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 - **Deletes** videos and folders on a PC, after asking.
 - **Plays torrents** while they are still downloading, from a magnet link or a `.torrent` file, or keeps them on a list to watch later.
 - **Follows your Google account,** if you set that up: the torrents to watch later, your settings, your PCs and where you stopped are the same on all your devices.
-- **Plays in other apps** such as VLC, if you prefer.
+- **Plays in other apps** such as VLC, if you prefer: the ones you use most come first. For an episode, hold it and choose **Play with**.
 - **Opens Google Drive** folder by folder, in **Files**, and plays the videos, music and photos in it. It is not searched, and nothing in it can be changed.
 - **Explores all files** on the drives your PCs share: open, copy, move, rename and delete them, make folders, search, and save them on the device or add files from it.
 - **Edits videos** in the file explorer: convert them to H.264 or H.265 and to a smaller picture, extract the sound, split them, join several, and remove noise from picture and sound. The new video lies beside the old one, which stays as it is.
