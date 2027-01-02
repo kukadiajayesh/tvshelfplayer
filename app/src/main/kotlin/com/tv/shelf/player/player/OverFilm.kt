@@ -189,13 +189,14 @@ fun BehindFilm(state: OverFilm) {
 
 /**
  * Everything over the film: the controls, short messages, and what comes next.
+ * [onStep] goes to the next video with 1, and to the one before with -1.
  * [onAside] moves the film: 0 fills the screen, 1 leaves room for what comes next.
  * [onSubtitles] lifts the subtitles, from 0 where they belong to 1 above the controls, which begin at the height given.
  * [onZoom] makes the film larger than fits on the screen.
  * [still] takes a small picture of the film as it is now, if that is possible.
  */
 @Composable
-fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -> Unit, onDecoding: (Decoding) -> Unit, onAside: (Float) -> Unit, onSubtitles: (lift: Float, controlsTop: Float) -> Unit, onZoom: (Float) -> Unit, still: suspend () -> FilmShot?) {
+fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -> Unit, onStep: (direction: Int) -> Unit, onDecoding: (Decoding) -> Unit, onAside: (Float) -> Unit, onSubtitles: (lift: Float, controlsTop: Float) -> Unit, onZoom: (Float) -> Unit, still: suspend () -> FilmShot?) {
   val aside = animateFloatAsState(if (state.next != null) 1f else 0f, settling(), label = "aside").value
   SideEffect { onAside(aside) }
   // In the corner all of it should be seen.
@@ -223,7 +224,7 @@ fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -
           onClick { toggle(); true }
         }
       )
-      AnimatedVisibility(state.isOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(220))) { Controls(state, player, onSkip, onDecoding) }
+      AnimatedVisibility(state.isOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(220))) { Controls(state, player, onSkip, onStep, onDecoding) }
     }
     AnimatedVisibility(state.next != null, enter = fadeIn(tween(300)), exit = fadeOut(tween(120))) {
       // The last one is still there while it fades out.
@@ -290,7 +291,7 @@ private enum class PlayerMenu { Subtitles, Sound, Picture, Decoder }
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit, onDecoding: (Decoding) -> Unit) {
+private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit, onStep: (Int) -> Unit, onDecoding: (Decoding) -> Unit) {
   val layout = LocalLayout.current
   // Changes with everything the player reports.
   var news by remember { mutableIntStateOf(0) }
@@ -357,11 +358,11 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
       Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(BUTTON_SIZE + 4.dp).keepsSideways()) {
         // As many on the left as on the right, so that the main one is exactly in the middle.
         Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(if (layout.width < 600.dp) 8.dp else 12.dp), Alignment.CenterVertically) {
-          RoundButton(Icons.Previous, "Previous", { player.seekToPrevious(); state.stay() }, size = BUTTON_SIZE)
+          RoundButton(Icons.Previous, "Previous video", { onStep(-1); state.stay() }, size = BUTTON_SIZE)
           RoundButton(Icons.Back10, "Back 10 seconds", { onSkip(-1, 0) }, size = BUTTON_SIZE, iconSize = 26.dp)
           RoundButton(if (isPlaying) Icons.Pause else Icons.Play, if (isPlaying) "Pause" else "Play", { if (isPlaying) player.pause() else player.play(); state.stay() }, Modifier.focusRequester(play), size = BUTTON_SIZE, isMain = true)
           RoundButton(Icons.Forward10, "Forward 10 seconds", { onSkip(1, 0) }, size = BUTTON_SIZE, iconSize = 26.dp)
-          if (hasNext) RoundButton(Icons.Next, "Next video", { player.seekToNextMediaItem(); state.stay() }, size = BUTTON_SIZE) else Spacer(Modifier.size(BUTTON_SIZE))
+          if (hasNext) RoundButton(Icons.Next, "Next video", { onStep(1); state.stay() }, size = BUTTON_SIZE) else Spacer(Modifier.size(BUTTON_SIZE))
         }
       }
     }

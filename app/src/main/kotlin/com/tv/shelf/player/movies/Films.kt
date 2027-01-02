@@ -1,6 +1,7 @@
 package com.tv.shelf.player.movies
 
 import com.tv.shelf.player.data.AllInOne
+import com.tv.shelf.player.data.NaturalOrder
 import com.tv.shelf.player.data.Progress
 import com.tv.shelf.player.data.Series
 import com.tv.shelf.player.data.Video
@@ -43,6 +44,16 @@ class Films(private val all: AllInOne, private val movies: Map<String, MovieInfo
 
   /** [videos] with one entry for each film, where its first copy was. */
   fun oneEach(videos: List<Video>): List<Video> = videos.distinctBy(::key)
+
+  /** [video] among all other films that can be played now, in the order of the list of movies, each in the copy to play. */
+  fun around(video: Video, progress: Map<String, Progress> = emptyMap()): List<Video> {
+    if (!all.isFilm(video)) return listOf(video)
+    val own = key(video)
+    // It may be in a folder of its own.
+    return oneEach((all.looseVideos + video).distinctBy { it.id }.sortedWith(compareBy(NaturalOrder) { it.title.name }))
+      .map { if (key(it) == own) video else all.playable(copiesOf(it, progress).first()) }
+      .filter { it.id == video.id || all.isReachable(it) }
+  }
 
   /** The [count] newest things: each film once, and a show as a whole, where its newest episode would be. */
   fun newest(count: Int): List<Any> =

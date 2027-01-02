@@ -102,6 +102,10 @@ class PlayerActivity : ComponentActivity() {
   private var hasError = false
   /** Once, for the video the viewer asked to see from the start. */
   private var isFromStart = false
+  /** One film after the other only if the viewer says so, unlike episodes. */
+  private var isAmongFilms = false
+  /** Until then Previous starts the video over, as the message says. */
+  private var startsOverUntil = 0L
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -120,6 +124,10 @@ class PlayerActivity : ComponentActivity() {
     // In a folder with several copies of a film, the next one is no news to somebody who has just seen it.
     over.isSound = video.isSound
     queue = fromTorrent.ifEmpty { fromFiles }.ifEmpty { null } ?: films.oneEach(all.queueFor(video).filter { it.id == video.id || films.key(it) != films.key(video) })
+    if (queue.size == 1 && fromTorrent.isEmpty() && fromFiles.isEmpty()) {
+      queue = films.around(video, app.progress.all.value)
+      isAmongFilms = queue.size > 1
+    }
 
     // Films are wide. Tablets are big enough to leave it to the viewer.
     if (!isTv && resources.configuration.smallestScreenWidthDp < 600) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -201,7 +209,10 @@ class PlayerActivity : ComponentActivity() {
     player.prepare()
     player.play()
     if (over.isSound) over.open()
-    if (resumeAt != null) showMessage("Resumed at ${formatTime(resumeAt)}. Press Previous to start over.", RESUME_MESSAGE_MS)
+    if (resumeAt != null) {
+      showMessage("Resumed at ${formatTime(resumeAt)}. Press Previous to start over.", RESUME_MESSAGE_MS)
+      startsOverUntil = SystemClock.elapsedRealtime() + RESUME_MESSAGE_MS
+    }
 
     saver = lifecycleScope.launch {
       while (true) {
@@ -321,7 +332,7 @@ class PlayerActivity : ComponentActivity() {
       if (playWhenReady) cancelCountdown()
       if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM || !player.hasNextMediaItem()) return
       player.currentMediaItem?.let { markWatched(it, player.duration) }
-      countDownToNext(player)
+      if (isAmongFilms) finish() else countDownToNext(player)
     }
 
     /** The video whose tracks were chosen already. After that they are the viewer's. */
@@ -436,11 +447,27 @@ class PlayerActivity : ComponentActivity() {
     when (event.keyCode) {
       KeyEvent.KEYCODE_MEDIA_PLAY -> player.play()
       KeyEvent.KEYCODE_MEDIA_PAUSE -> player.pause()
-      KeyEvent.KEYCODE_MEDIA_NEXT -> player.seekToNextMediaItem()
-      KeyEvent.KEYCODE_MEDIA_PREVIOUS -> player.seekToPrevious()
+      KeyEvent.KEYCODE_MEDIA_NEXT -> step(player, 1)
+      KeyEvent.KEYCODE_MEDIA_PREVIOUS -> step(player, -1)
       else -> if (player.playWhenReady) player.pause() else player.play()
     }
     over.open()
+  }
+
+  /** Goes to the next video or the one before, to where the viewer stopped in it. Before the first one is its own start. */
+  private fun step(player: ExoPlayer, direction: Int) {
+    val index = player.currentMediaItemIndex + direction
+    val startsOver = direction < 0 && (index < 0 || SystemClock.elapsedRealtime() < startsOverUntil)
+    startsOverUntil = 0
+    if (startsOver) return player.seekTo(0)
+    // As everywhere with music, the song starts over first.
+    if (over.isSound) return if (direction > 0) player.seekToNextMediaItem() else player.seekToPrevious()
+    val video = queue.getOrNull(index) ?: return
+    saveProgress()
+    val resumeAt = app.progress[video.id]?.takeIf { it.isResumable }?.positionMs
+    player.seekTo(index, resumeAt ?: 0)
+    player.play()
+    if (resumeAt != null) showMessage("Resumed at ${formatTime(resumeAt)}", RESUME_MESSAGE_MS)
   }
 
   private fun tryAgain(player: ExoPlayer) {
@@ -652,7 +679,7 @@ class PlayerActivity : ComponentActivity() {
       val full = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
       addView(layer { BehindFilm(over) }, full)
       addView(playerView, full)
-      addView(layer { OverFilmScreen(over, onSkip = { direction, repeatCount -> player?.let { skip(it, direction, repeatCount) } }, onDecoding = ::decodeWith, onAside = ::moveAside, onSubtitles = ::liftSubtitles, onZoom = ::zoomFilm, still = ::filmShot) }, full)
+      addView(layer { OverFilmScreen(over, onSkip = { direction, repeatCount -> player?.let { skip(it, direction, repeatCount) } }, onStep = { direction -> player?.let { step(it, direction) } }, onDecoding = ::decodeWith, onAside = ::moveAside, onSubtitles = ::liftSubtitles, onZoom = ::zoomFilm, still = ::filmShot) }, full)
     }
     setContentView(root)
   }

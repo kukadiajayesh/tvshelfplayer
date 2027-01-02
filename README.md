@@ -31,6 +31,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 - Picture size: fit, crop, or zoom up to 300%. On a phone you can pinch.
 - Decoder: automatic, hardware or software. The button shows which one is in use.
 - Announces the next episode and counts down to it.
+- **Next** and **Previous** in the player go to the next episode, or from a film to the next one in the list of movies, each where you stopped.
 
 | Picture size | Decoder |
 |---|---|

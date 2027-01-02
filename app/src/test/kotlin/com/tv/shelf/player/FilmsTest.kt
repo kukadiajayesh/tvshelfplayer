@@ -44,6 +44,29 @@ class FilmsTest {
     assertEquals(4, films.oneEach(lessons.videos + demons).size)
   }
 
+  @Test fun goesFromFilmToFilm() {
+    val amelie = video("Amélie.2001.1080p.mkv")
+    // In the order of the list of movies, every film once, and without episodes and lessons.
+    assertEquals(listOf(amelie, big), films.around(amelie))
+    // The copy that plays stays, also if it is not the best one.
+    assertEquals(listOf(amelie, small), films.around(small))
+    // Of the others it is the one that was started.
+    assertEquals(listOf(amelie, small), films.around(amelie, mapOf(small.id to Progress(60_000, 7_200_000, updatedAt = 1))))
+    assertEquals(listOf(demons[0]), films.around(demons[0]))
+    assertEquals(listOf(lessons.videos[0]), films.around(lessons.videos[0]))
+  }
+
+  @Test fun leavesOutFilmsThatCannotBePlayedNow() {
+    val (here, there) = video("Dune.2021.mkv") to video("Heat.1995.mkv", share = "pc2:H")
+    fun films(unreachable: Set<String>) = Films(AllInOne(LibraryState(
+      listOf(PcConfig("pc"), PcConfig("other", id = "pc2")),
+      listOf(here, there).map { Drive(it.share, Folder(it.share, "Downloads", "Downloads", emptyList(), listOf(it))) }, unreachable = unreachable,
+    )), emptyMap())
+    assertEquals(listOf(here, there), films(emptySet()).around(here))
+    assertEquals(listOf(here), films(setOf("pc2")).around(here))
+    assertEquals(listOf(here, there), films(setOf("pc2")).around(there))
+  }
+
   @Test fun showsANewSeriesAsAWhole() {
     val files = listOf("Old.Film.2001.mkv", "Some.Show.S01E01.mkv", "Some.Show.S01E02.mkv", "Rogue.One.2016.2160p.mkv", "Some.Show.S01E03.mkv", "Rogue.One.2016.1080p.mkv")
       .mapIndexed { day, name -> video(name).copy(modifiedMillis = day.toLong()) }
