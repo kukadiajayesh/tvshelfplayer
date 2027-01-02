@@ -12,9 +12,15 @@ import androidx.media3.common.util.UnstableApi
 
 /** What tells the tracks of a video apart, and still means the same in the next video. */
 data class TrackTraits(val language: String?, val label: String?, val isForced: Boolean = false, val isForDeaf: Boolean = false) {
+  /** Some files only say so in the name of the track. */
+  val isFavorite get() = language?.substringBefore('-')?.lowercase() in FAVORITE || (language == null || language == C.LANGUAGE_UNDETERMINED) && label?.contains("hindi", ignoreCase = true) == true
+
   fun encode() = listOf(language.orEmpty(), label.orEmpty(), isForced.toString(), isForDeaf.toString()).joinToString("\n")
 
   companion object {
+    /** Hindi, in the short and the long form. */
+    val FAVORITE = setOf("hi", "hin")
+
     fun decode(text: String): TrackTraits? = text.split('\n').takeIf { it.size == 4 }?.let { (language, label, forced, deaf) ->
       TrackTraits(language.ifEmpty { null }, label.ifEmpty { null }, forced.toBoolean(), deaf.toBoolean())
     }
@@ -40,11 +46,15 @@ data class Ordinal(val index: Int, val count: Int, val language: String?) {
   fun among(languages: List<String?>): Int? = index.takeIf { languages.size == count && languages.getOrNull(index) == language }
 }
 
-/** Remembers the audio and subtitles the viewer picked, and picks the same in every other video. */
+/**
+ * Remembers the audio and subtitles the viewer picked, and picks the same in every other video.
+ * Audio in [TrackTraits.FAVORITE] comes before that, until the viewer picks another although there is some.
+ */
 @OptIn(UnstableApi::class)
 class TrackMemory(private val prefs: SharedPreferences) {
   /** The last parameters this class knows of: whatever differs from them was changed by the viewer. */
   private var known: TrackSelectionParameters? = null
+  private var hasFavorite = false
 
   /** What is chosen now, for [apply] when the same video is taken apart anew: then the names of the tracks may be missing. */
   fun ordinals(tracks: Tracks, now: TrackSelectionParameters): Map<Int, Ordinal> = listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT).mapNotNull { type ->
@@ -63,7 +73,9 @@ class TrackMemory(private val prefs: SharedPreferences) {
       ordinal.among(all.map { (group, track) -> group.getTrackFormat(track).language })?.let { all[it] }
     }?.let { (group, track) -> TrackSelectionOverride(group.mediaTrackGroup, track) }
     val builder = current.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT)
-    (same(C.TRACK_TYPE_AUDIO) ?: find(AUDIO, C.TRACK_TYPE_AUDIO, tracks))?.let(builder::setOverrideForType)
+    val favorite = favorite(tracks)
+    hasFavorite = favorite != null
+    (same(C.TRACK_TYPE_AUDIO) ?: favorite.takeIf { !prefs.getBoolean(OTHER_AUDIO, false) } ?: find(AUDIO, C.TRACK_TYPE_AUDIO, tracks))?.let(builder::setOverrideForType)
     val text = same(C.TRACK_TYPE_TEXT) ?: find(TEXT, C.TRACK_TYPE_TEXT, tracks)
     if (text != null) builder.setOverrideForType(text)
     builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -77,17 +89,30 @@ class TrackMemory(private val prefs: SharedPreferences) {
     val before = known ?: return
     known = now
     val audio = now.override(C.TRACK_TYPE_AUDIO)
-    if (audio != before.override(C.TRACK_TYPE_AUDIO)) prefs.edit { putString(AUDIO, audio?.traits()?.encode()) }
+    if (audio != before.override(C.TRACK_TYPE_AUDIO)) prefs.edit {
+      putString(AUDIO, audio?.traits()?.encode())
+      if (hasFavorite && audio != null) putBoolean(OTHER_AUDIO, !audio.traits().isFavorite)
+    }
     val text = now.override(C.TRACK_TYPE_TEXT)
     if (text != before.override(C.TRACK_TYPE_TEXT) || now.ignoredTextSelectionFlags != before.ignoredTextSelectionFlags ||
       (C.TRACK_TYPE_TEXT in now.disabledTrackTypes) != (C.TRACK_TYPE_TEXT in before.disabledTrackTypes)
     ) prefs.edit { putString(TEXT, text?.traits()?.encode() ?: OFF) }
   }
 
+  private fun choices(type: Int, tracks: Tracks) = tracks.groups.filter { it.type == type }
+    .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it } }
+
+  /** The one most like what was picked last, if there are several. */
+  private fun favorite(tracks: Tracks): TrackSelectionOverride? {
+    val choices = choices(C.TRACK_TYPE_AUDIO, tracks).filter { (group, track) -> traits(group.getTrackFormat(track)).isFavorite }
+    val last = prefs.getString(AUDIO, null)?.let(TrackTraits::decode)
+    val index = last?.let { TrackTraits.closest(it, choices.map { (group, track) -> traits(group.getTrackFormat(track)) }) } ?: 0
+    return choices.getOrNull(index)?.let { (group, track) -> TrackSelectionOverride(group.mediaTrackGroup, track) }
+  }
+
   private fun find(name: String, type: Int, tracks: Tracks): TrackSelectionOverride? {
     val wanted = prefs.getString(name, null)?.let(TrackTraits::decode) ?: return null
-    val choices = tracks.groups.filter { it.type == type }
-      .flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it } }
+    val choices = choices(type, tracks)
     val index = TrackTraits.closest(wanted, choices.map { (group, track) -> traits(group.getTrackFormat(track)) }) ?: return null
     return choices[index].let { (group, track) -> TrackSelectionOverride(group.mediaTrackGroup, track) }
   }
@@ -103,6 +128,7 @@ class TrackMemory(private val prefs: SharedPreferences) {
 
   private companion object {
     const val AUDIO = "audio"
+    const val OTHER_AUDIO = "other-audio"
     const val TEXT = "text"
     const val OFF = "off"
   }

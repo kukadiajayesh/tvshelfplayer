@@ -33,6 +33,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 - Picture size: fit, crop, or zoom up to 300%. On a phone you can pinch.
 - Decoder: **HW** is the device's chip. **HW+** too, but FFmpeg opens the file. **SW** is FFmpeg in the app. **Automatic** takes HW, and FFmpeg for what the device can't open or decode, such as H.264 with 10 bits. The button shows what is in use.
 - Announces the next episode and counts down to it.
+- Chooses Hindi sound if there is any, until you pick another language although there is.
 - **Next** and **Previous** in the player go to the next episode, or from a film to the next one in the list of movies, each where you stopped.
 
 | Picture size | Decoder |
