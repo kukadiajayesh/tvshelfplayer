@@ -103,6 +103,7 @@ class PlayerActivity : ComponentActivity() {
   private var currentId = ""
   private var saver: Job? = null
   private var messageTimer: Job? = null
+  private var skipBarTimer: Job? = null
   private var watcher: Job? = null
   private var renderers: ChosenRenderers? = null
   private var sources: ChosenSources? = null
@@ -308,7 +309,26 @@ class PlayerActivity : ComponentActivity() {
     player.prepare()
   }
 
+  /** The one that was chosen last with the button for it, in this video. */
+  private var askedDecoding = Decoding.Automatic
+  private var decodingTimer: Job? = null
+
+  /** For somebody who presses on to another one: the video only has to start anew for the last of them. */
+  private fun decodeWithNext() {
+    val next = over.nextDecoding?.let { it.next(it) } ?: over.decoding.next(askedDecoding)
+    askedDecoding = next
+    over.nextDecoding = next
+    showMessage("Decoder: ${next.label}", 1_500)
+    decodingTimer?.cancel()
+    decodingTimer = lifecycleScope.launch {
+      delay(800)
+      decodeWith(next)
+    }
+  }
+
   private fun decodeWith(decoding: Decoding) {
+    decodingTimer?.cancel()
+    over.nextDecoding = null
     val player = player ?: return
     if (decoding == over.decoding) return
     over.decoding = decoding
@@ -409,6 +429,11 @@ class PlayerActivity : ComponentActivity() {
       val id = mediaItem?.mediaId ?: return
       val isNew = id != currentId
       currentId = id
+      if (isNew) {
+        decodingTimer?.cancel()
+        over.nextDecoding = null
+        askedDecoding = Decoding.Automatic
+      }
       // Chosen for one video only.
       if (isNew) {
         hasUsualFailed = false
@@ -747,7 +772,13 @@ class PlayerActivity : ComponentActivity() {
       }
     }
     // The controls show the time themselves.
-    if (over.isOpen) over.stay() else showMessage("${formatTime(target)} / ${formatTime(duration)}", 1_200)
+    if (over.isOpen) return over.stay()
+    over.skip = Skip(target, duration)
+    skipBarTimer?.cancel()
+    skipBarTimer = lifecycleScope.launch {
+      delay(SKIP_SHOWN_MS)
+      over.skip = null
+    }
   }
 
   private fun forgetSkip() {
@@ -776,7 +807,15 @@ class PlayerActivity : ComponentActivity() {
       // Unless the song brings a picture of its own.
       if (over.isSound) defaultArtwork = getDrawable(R.drawable.sound)
       setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-      findViewById<ProgressBar>(androidx.media3.ui.R.id.exo_buffering)?.indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
+      findViewById<ProgressBar>(androidx.media3.ui.R.id.exo_buffering)?.run {
+        indeterminateTintList = ColorStateList.valueOf(Color.WHITE)
+        // Android has another picture for those who switched off animations.
+        if (ValueAnimator.areAnimatorsEnabled()) indeterminateDrawable = getDrawable(R.drawable.loading)
+      }
+      // As on YouTube, whose font is the one of Android, but with an outline instead of a box behind it. Who has chosen a look in the settings of Android gets that.
+      if (getSystemService(CaptioningManager::class.java)?.isEnabled != true) subtitleView?.setStyle(
+        CaptionStyleCompat(Color.WHITE, Color.TRANSPARENT, Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.BLACK, Typeface.create("sans-serif-medium", Typeface.NORMAL)),
+      )
       // It shrinks towards the corner, see moveAside.
       pivotX = 0f
       pivotY = 0f
@@ -802,7 +841,7 @@ class PlayerActivity : ComponentActivity() {
       val full = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
       addView(layer { BehindFilm(over) }, full)
       addView(playerView, full)
-      addView(layer { OverFilmScreen(over, onSkip = { direction, repeatCount -> player?.let { skip(it, direction, repeatCount) } }, onStep = { direction -> player?.let { step(it, direction) } }, onDecoding = ::decodeWith, onAside = ::moveAside, onSubtitles = ::liftSubtitles, onZoom = ::zoomFilm, still = ::filmShot) }, full)
+      addView(layer { OverFilmScreen(over, onSkip = { direction, repeatCount -> player?.let { skip(it, direction, repeatCount) } }, onStep = { direction -> player?.let { step(it, direction) } }, onDecoding = ::decodeWith, onNextDecoding = ::decodeWithNext, onSay = { showMessage(it, 1_500) }, onAside = ::moveAside, onSubtitles = ::liftSubtitles, onZoom = ::zoomFilm, still = ::filmShot) }, full)
     }
     setContentView(root)
   }
@@ -859,6 +898,7 @@ class PlayerActivity : ComponentActivity() {
     private const val SEEK_MS = 10_000L
     private const val SKIPS_APART_MS = 1_000L
     private const val SKIP_WAIT_MS = 350L
+    private const val SKIP_SHOWN_MS = 1_500L
     private const val RESUME_MESSAGE_MS = 5_000L
     private const val NEXT_SECONDS = 10
     /** The last one is for a file that is not complete yet: its table of contents may be at the end. */

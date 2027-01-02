@@ -66,4 +66,13 @@ class DecodingTest {
     sounds.failed("audio/vnd.dts.hd")
     assertEquals(setOf("audio/vnd.dts.hd"), sounds.hopeless)
   }
+
+  @Test fun goesOnToTheNextOneWithEachPress() {
+    val order = generateSequence(Decoding.Automatic) { it.next(it) }.take(5).toList()
+    assertEquals(listOf(Decoding.Automatic, Decoding.HardwarePlus, Decoding.Hardware, Decoding.Software, Decoding.Automatic), order)
+    // The one asked for did not work, and the app is back at automatic.
+    assertEquals(Decoding.Hardware, Decoding.Automatic.next(asked = Decoding.HardwarePlus))
+    assertEquals(Decoding.Software, Decoding.Automatic.next(asked = Decoding.Hardware))
+    assertEquals(Decoding.HardwarePlus, Decoding.Automatic.next(asked = Decoding.Software))
+  }
 }

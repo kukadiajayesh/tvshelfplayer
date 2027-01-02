@@ -157,8 +157,12 @@ class OverFilm {
   var secondsLeft by mutableIntStateOf(0)
   /** Where the viewer is skipping to, until the player goes there. */
   var skippingTo by mutableStateOf<Long?>(null)
+  /** For a moment after each skip, while the controls are closed. */
+  var skip by mutableStateOf<Skip?>(null)
   val size = FilmSize()
   var decoding by mutableStateOf(Decoding.Automatic)
+  /** The button was pressed for this one, which is not in use yet. */
+  var nextDecoding by mutableStateOf<Decoding?>(null)
   /** Then there is nothing to see but the controls, so they stay. */
   var isSound = false
   val decoders = DecodersInUse()
@@ -178,6 +182,9 @@ class OverFilm {
   /** The viewer is doing something, so the controls stay. */
   fun stay() { touches++ }
 }
+
+/** Where a skip without the controls has led to, in a video of that length. */
+class Skip(val position: Long, val duration: Long)
 
 /** The picture of what comes next, behind the film that is stepping aside. */
 @Composable
@@ -201,13 +208,13 @@ fun BehindFilm(state: OverFilm) {
  * [still] takes a small picture of the film as it is now, if that is possible.
  */
 @Composable
-fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -> Unit, onStep: (direction: Int) -> Unit, onDecoding: (Decoding) -> Unit, onAside: (Float) -> Unit, onSubtitles: (lift: Float, controlsTop: Float) -> Unit, onZoom: (Float) -> Unit, still: suspend () -> FilmShot?) {
+fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -> Unit, onStep: (direction: Int) -> Unit, onDecoding: (Decoding) -> Unit, onNextDecoding: () -> Unit, onSay: (String) -> Unit, onAside: (Float) -> Unit, onSubtitles: (lift: Float, controlsTop: Float) -> Unit, onZoom: (Float) -> Unit, still: suspend () -> FilmShot?) {
   val aside = animateFloatAsState(if (state.next != null) 1f else 0f, settling(), label = "aside").value
   SideEffect { onAside(aside) }
   // In the corner all of it should be seen.
   val zoom = animateFloatAsState(if (state.next != null) 1f else state.size.zoom, settling(), label = "zoom").value
   SideEffect { onZoom(zoom) }
-  val lift = animateFloatAsState(if (state.isOpen && state.next == null && state.controlsTop > 0f) 1f else 0f, settling(), label = "subtitles").value
+  val lift = animateFloatAsState(if ((state.isOpen || state.skip != null) && state.next == null && state.controlsTop > 0f) 1f else 0f, settling(), label = "subtitles").value
   val controlsTop = state.controlsTop
   SideEffect { onSubtitles(lift, controlsTop) }
   val film = remember { mutableStateOf<FilmStill?>(null) }
@@ -229,7 +236,8 @@ fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -
           onClick { toggle(); true }
         }
       )
-      AnimatedVisibility(state.isOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(220))) { Controls(state, player, onSkip, onStep, onDecoding) }
+      AnimatedVisibility(state.isOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(220))) { Controls(state, player, onSkip, onStep, onDecoding, onNextDecoding, onSay) }
+      AnimatedVisibility(state.skip != null && !state.isOpen, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(120)), exit = fadeOut(tween(220))) { SkipBar(state) }
     }
     AnimatedVisibility(state.next != null, enter = fadeIn(tween(300)), exit = fadeOut(tween(120))) {
       // The last one is still there while it fades out.
@@ -292,11 +300,30 @@ private fun BoxScope.Message(text: String?, isBelowButtons: Boolean) {
   }
 }
 
+/** How far along the film is, for somebody who skips without opening the controls. */
+@Composable
+private fun SkipBar(state: OverFilm) {
+  // The last one is still there while it fades out.
+  val last = remember { arrayOfNulls<Skip>(1) }
+  val skip = state.skip ?: last[0] ?: return
+  last[0] = skip
+  val high = with(LocalDensity.current) { 46.dp.toPx() }
+  Row(
+    Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.72f))).padding(start = EdgeH, end = EdgeH, top = 90.dp, bottom = EdgeBottom)
+      // Of the bar, without the shade, but with the time above it.
+      .onGloballyPositioned { state.controlsTop = it.positionInRoot().y - high },
+    Arrangement.spacedBy(18.dp), Alignment.CenterVertically,
+  ) {
+    TimeBar(skip.position, skip.duration, isPlaying = true, {}, { _, _ -> }, {}, {}, Modifier.weight(1f), isOnlyShown = true)
+    Text(formatTime(skip.duration), style = Type.Button.copy(fontFeatureSettings = "tnum"))
+  }
+}
+
 private enum class PlayerMenu { Subtitles, Sound, Picture, Decoder }
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit, onStep: (Int) -> Unit, onDecoding: (Decoding) -> Unit) {
+private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit, onStep: (Int) -> Unit, onDecoding: (Decoding) -> Unit, onNextDecoding: () -> Unit, onSay: (String) -> Unit) {
   val layout = LocalLayout.current
   // Changes with everything the player reports.
   var news by remember { mutableIntStateOf(0) }
@@ -329,6 +356,12 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
   val play = remember { FocusRequester() }
   FocusFirst(play)
   var isSeeking by remember { mutableStateOf(false) }
+  val resources = LocalContext.current.resources
+  val names = remember(resources) { DefaultTrackNameProvider(resources) }
+  fun change(change: TrackSelectionParameters.Builder.() -> Unit) { player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().apply(change).build() }
+  fun TrackSelectionParameters.Builder.choose(type: Int, track: Track) = setOverrideForType(TrackSelectionOverride(track.group.mediaTrackGroup, track.index)).setTrackTypeDisabled(type, false)
+  // Off means off, except for the foreign parts of a film. This is also what TrackMemory understands by it.
+  fun TrackSelectionParameters.Builder.noSubtitles() = clearOverridesOfType(C.TRACK_TYPE_TEXT).setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED.inv()).setPreferredTextLanguage(null).setPreferredTextRoleFlags(0)
 
   @Composable
   fun Pills(modifier: Modifier) {
@@ -336,14 +369,30 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
       val texts = tracks.choices(C.TRACK_TYPE_TEXT)
       val sounds = tracks.choices(C.TRACK_TYPE_AUDIO)
       @Composable
-      fun Opener(kind: PlayerMenu, icon: ImageVector, label: String, text: String) = PillWithIcon(
-        icon, text, "$label: $text", { menu = if (menu == kind) null else kind; last = kind },
-        Modifier.focusRequester(buttons.getValue(kind)).onGloballyPositioned { places[kind] = it.boundsInRoot() },
-      )
-      if (texts.isNotEmpty()) Opener(PlayerMenu.Subtitles, Icons.Subtitles, "Subtitles", texts.firstOrNull { it.isSelected }?.short ?: "Off")
+      fun Opener(kind: PlayerMenu, icon: ImageVector, label: String, text: String, onPress: (() -> Unit)? = null) {
+        val open = { menu = if (menu == kind) null else kind; last = kind }
+        // A press goes on to the next choice, and holding shows all of them.
+        PillWithIcon(
+          icon, text, "$label: $text", if (onPress == null) open else ({ onPress(); state.stay() }), open,
+          Modifier.focusRequester(buttons.getValue(kind)).onGloballyPositioned { places[kind] = it.boundsInRoot() },
+        )
+      }
+      fun nextSubtitles() {
+        // As they are now. Compose may still hold this function from before the last press.
+        val all = player.currentTracks.choices(C.TRACK_TYPE_TEXT)
+        val next = all.getOrNull(if (player.hasNoSubtitles) 0 else all.indexOfFirst { it.isSelected } + 1)
+        change { if (next == null) noSubtitles() else choose(C.TRACK_TYPE_TEXT, next) }
+        // The button has no room for more than the language, which several may have.
+        onSay("Subtitles: ${next?.let { names.getTrackName(it.group.getTrackFormat(it.index)) } ?: "Off"}")
+      }
+      fun nextSize() {
+        state.size.next()
+        onSay(if (state.size.isCrop && state.size.full < 1.01f) "Crop, but this one fills the screen already" else "Picture size: ${state.size.name}")
+      }
+      if (texts.isNotEmpty()) Opener(PlayerMenu.Subtitles, Icons.Subtitles, "Subtitles", texts.firstOrNull { it.isSelected && !player.hasNoSubtitles }?.short ?: "Off", ::nextSubtitles)
       if (sounds.size > 1) Opener(PlayerMenu.Sound, Icons.Sound, "Sound", sounds.firstOrNull { it.isSelected }?.short ?: "")
-      Opener(PlayerMenu.Picture, Icons.Picture, "Picture size", state.size.name)
-      Opener(PlayerMenu.Decoder, Icons.Chip, "Decoder", state.decoders.short(state.decoding))
+      Opener(PlayerMenu.Picture, Icons.Picture, "Picture size", state.size.name, ::nextSize)
+      Opener(PlayerMenu.Decoder, Icons.Chip, "Decoder", state.nextDecoding?.short ?: state.decoders.short(state.decoding), onNextDecoding)
     }
   }
 
@@ -376,15 +425,13 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
       menu = null
       state.stay()
     }
-    val resources = LocalContext.current.resources
-    val names = remember(resources) { DefaultTrackNameProvider(resources) }
     fun pick(change: TrackSelectionParameters.Builder.() -> Unit) {
-      player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().apply(change).build()
+      change(change)
       close()
     }
     fun choices(type: Int) = tracks.choices(type).map { track ->
       Choice(names.getTrackName(track.group.getTrackFormat(track.index)), isChosen = track.isSelected) {
-        pick { setOverrideForType(TrackSelectionOverride(track.group.mediaTrackGroup, track.index)).setTrackTypeDisabled(type, false) }
+        pick { choose(type, track) }
       }
     }
     Menu(
@@ -392,10 +439,7 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
       choices = when (menu ?: last) {
         PlayerMenu.Subtitles -> {
           val texts = choices(C.TRACK_TYPE_TEXT)
-          // Off means off, except for the foreign parts of a film. This is also what TrackMemory understands by it.
-          listOf(Choice("Off", isChosen = texts.none { it.isChosen }) {
-            pick { clearOverridesOfType(C.TRACK_TYPE_TEXT).setIgnoredTextSelectionFlags(C.SELECTION_FLAG_FORCED.inv()).setPreferredTextLanguage(null).setPreferredTextRoleFlags(0) }
-          }) + texts
+          listOf(Choice("Off", isChosen = texts.none { it.isChosen }) { pick { noSubtitles() } }) + texts
         }
         PlayerMenu.Sound -> choices(C.TRACK_TYPE_AUDIO)
         PlayerMenu.Decoder -> Decoding.entries.map { kind ->
@@ -429,13 +473,17 @@ private class Track(val group: Tracks.Group, val index: Int) {
   val short: String get() = group.getTrackFormat(index).language?.substringBefore('-')?.takeIf { it != C.LANGUAGE_UNDETERMINED }?.uppercase() ?: "On"
 }
 
+/** The viewer does not want any. The player may still show those for the foreign parts of a film. */
+@get:OptIn(UnstableApi::class)
+private val Player.hasNoSubtitles get() = trackSelectionParameters.run { ignoredTextSelectionFlags != 0 && overrides.values.none { it.type == C.TRACK_TYPE_TEXT && it.trackIndices.isNotEmpty() } }
+
 /** Without the ones this device cannot play. */
 private fun Tracks.choices(type: Int): List<Track> =
   groups.filter { it.type == type }.flatMap { group -> (0 until group.length).filter { group.isTrackSupported(it) }.map { Track(group, it) } }
 
 @Composable
-private fun PillWithIcon(icon: ImageVector, text: String, label: String, onClick: () -> Unit, modifier: Modifier) {
-  Pressable(onClick, modifier.height(ButtonHeight), label = label) {
+private fun PillWithIcon(icon: ImageVector, text: String, label: String, onClick: () -> Unit, onHold: () -> Unit, modifier: Modifier) {
+  Pressable(onClick, modifier.height(ButtonHeight), label = label, onHold = onHold) {
     Row(Modifier.padding(horizontal = 13.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
       Icon(icon, null, Modifier.size(21.dp))
       Text(text, style = Type.Meta, maxLines = 1)
@@ -443,14 +491,14 @@ private fun PillWithIcon(icon: ImageVector, text: String, label: String, onClick
   }
 }
 
-/** Left and right move through the film; a finger can take hold of it anywhere. The time at that point shows above it. */
+/** Left and right move through the film; a finger can take hold of it anywhere. The time at that point shows above it. If it [isOnlyShown], nobody can select it. */
 @Composable
-private fun TimeBar(position: Long, duration: Long, isPlaying: Boolean, onSeek: (Long) -> Unit, onSkip: (Int, Int) -> Unit, onStay: () -> Unit, onSeeking: (Boolean) -> Unit, modifier: Modifier) {
+private fun TimeBar(position: Long, duration: Long, isPlaying: Boolean, onSeek: (Long) -> Unit, onSkip: (Int, Int) -> Unit, onStay: () -> Unit, onSeeking: (Boolean) -> Unit, modifier: Modifier, isOnlyShown: Boolean = false) {
   val events = remember { MutableInteractionSource() }
   val isFocused by events.collectIsFocusedAsState()
   /** Where the finger is, from 0 to 1. Below zero without one. */
   var held by remember { mutableFloatStateOf(-1f) }
-  val isActive = isFocused || held >= 0f
+  val isActive = isFocused || held >= 0f || isOnlyShown
   LaunchedEffect(isActive) { onSeeking(isActive) }
   val fraction = if (held >= 0f) held else if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
   val thickness by animateFloatAsState(if (isActive) 12f else 6f, settling(), label = "thickness")
@@ -468,7 +516,7 @@ private fun TimeBar(position: Long, duration: Long, isPlaying: Boolean, onSeek: 
         if (direction != 0 && event.type == KeyEventType.KeyDown) onSkip(direction, event.nativeKeyEvent.repeatCount)
         direction != 0
       }
-      .focusable(interactionSource = events)
+      .focusable(!isOnlyShown, events)
       .pointerInput(duration) {
         if (duration <= 0) return@pointerInput
         detectTapGestures { currentSeek((it.x / size.width * duration).toLong()) }

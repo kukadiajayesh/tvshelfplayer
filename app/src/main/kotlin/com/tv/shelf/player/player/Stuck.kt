@@ -90,6 +90,13 @@ enum class Decoding(val label: String, val short: String) {
   Hardware("HW", "HW"),
   Software("SW", "SW");
 
+  private val following get() = entries[(ordinal + 1) % entries.size]
+  /**
+   * What the next press of the button chooses. [asked] was chosen with it last. Where that did not work the app has gone back
+   * to automatic by itself, and then it is the turn of the one after it, not of the same one again.
+   */
+  fun next(asked: Decoding): Decoding = if (this != Automatic || asked == Automatic) following else asked.following.takeIf { it != this } ?: following
+
   /** Whether a decoder for the picture may be used. */
   fun allows(isHardware: Boolean, isSoftware: Boolean) = when (this) {
     Automatic -> true

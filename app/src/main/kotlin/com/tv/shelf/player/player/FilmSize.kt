@@ -27,6 +27,8 @@ class FilmSize {
 
   fun fit() { kind = Kind.Fit }
   fun crop() { kind = Kind.Crop }
+  /** The other one of the two that need no steps. */
+  fun next() = if (isFit) crop() else fit()
   /** To the next multiple of [STEP], from wherever it is. */
   fun zoomIn() = zoomTo((floor(zoom / STEP + 0.01f) + 1) * STEP)
   fun zoomOut() = zoomTo((ceil(zoom / STEP - 0.01f) - 1) * STEP)

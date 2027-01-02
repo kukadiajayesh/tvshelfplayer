@@ -42,4 +42,15 @@ class FilmSizeTest {
     assertEquals("160%", pinched(1.6f))
     assertEquals("300%", pinched(9f))
   }
+
+  @Test fun switchesBetweenFitAndCrop() {
+    val size = FilmSize().apply { full = 1.3f }
+    size.next()
+    assertTrue(size.isCrop)
+    size.next()
+    assertTrue(size.isFit)
+    size.zoomTo(1.5f)
+    size.next()
+    assertTrue(size.isFit)
+  }
 }

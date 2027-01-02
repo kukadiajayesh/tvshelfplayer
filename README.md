@@ -29,6 +29,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 <img src="https://github.com/user-attachments/assets/8812fdba-b31b-4137-8cd1-0aae1992a64a" alt="The player with its controls open" width="720">
 
 - Subtitles from the video or from a file beside it, and a choice of sound.
+- The buttons for subtitles, picture size and decoder go on to the next choice with each press. Hold one to see all of them.
 - Picture size: fit, crop, or zoom up to 300%. On a phone you can pinch.
 - Decoder: **HW** is the device's chip. **HW+** too, but FFmpeg opens the file. **SW** is FFmpeg in the app. **Automatic** takes HW, and FFmpeg for what the device can't open or decode, such as H.264 with 10 bits. The button shows what is in use.
 - Announces the next episode and counts down to it.
