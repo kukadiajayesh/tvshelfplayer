@@ -1,5 +1,7 @@
 package com.tv.shelf.player.data
 
+import com.tv.shelf.player.smb.VideoScanner
+
 /** Whether the name has something like `S01E02` in it. */
 val Video.isEpisode get() = Series.tag.containsMatchIn(title.name)
 
@@ -60,7 +62,7 @@ data class Series(val key: String, val name: String, val episodes: List<Episode>
       val extras = mutableListOf<Pair<String, Video>>()
       fun visit(folder: Folder, inherited: String, isRoot: Boolean) {
         // "Show/Season 1/S01E01.mkv" has its name two folders up.
-        val folderShow = if (isRoot) "" else folder.name.replace(season, "").trim(' ', '-').ifEmpty { inherited }
+        val folderShow = if (isRoot && VideoScanner.isPlace(folder.share, folder.path)) "" else folder.name.replace(season, "").trim(' ', '-').ifEmpty { inherited }
         val videos = folder.videos.filter { it.id !in ignored }
         val (tagged, rest) = videos.map { it to tag.find(it.title.name) }.partition { it.second != null }
         val here = tagged.mapNotNull { (video, match) ->

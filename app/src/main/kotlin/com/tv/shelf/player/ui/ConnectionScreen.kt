@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -37,11 +39,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.tv.shelf.player.data.PcConfig
+import com.tv.shelf.player.data.PcPlace
 import kotlinx.coroutines.launch
 
 /** What to fill in, and the help for it. */
@@ -51,11 +56,12 @@ private enum class Ask(val label: String, val hint: String, val title: String, v
   Password("Password", "", "Its password", "Use the password of that account. A Windows PIN does not work over the network."),
   Shares("Share names", "Optional, with commas", "Share a drive", "On the PC, right-click the drive, then Properties, Sharing, Advanced Sharing. Tick “Share this folder”. Leave this empty to use every shared drive."),
   Name("Name", "Optional", "A name you will recognise", "Shown next to its films, such as Study PC."),
+  Folders("Video folders", "", "Where your videos are", "Choose the folders to look in. Without any, the app looks through all drives, which takes longer."),
 }
 
-/** Asks for a PC's address and account, and only saves them once they work. [onRemove] is missing for a new PC. */
+/** Asks for a PC's address and account, and only saves them once they work. [onRemove] and [onFolders] are missing for a new PC. */
 @Composable
-fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, onRemove: (suspend () -> Unit)?, onDone: () -> Unit) {
+fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, onRemove: (suspend () -> Unit)?, onFolders: (() -> Unit)?, onDone: () -> Unit) {
   var name by rememberSaveable { mutableStateOf(current.name) }
   var host by rememberSaveable { mutableStateOf(current.host) }
   var username by rememberSaveable { mutableStateOf(current.username) }
@@ -72,7 +78,8 @@ fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, 
   val layout = LocalLayout.current
   FocusFirst(first)
 
-  fun submit() {
+  /** Then goes on to [next]. */
+  fun submit(next: () -> Unit = onDone) {
     if (isConnecting) return
     if (host.isBlank()) {
       error = "Enter the PC's IP address."
@@ -84,7 +91,7 @@ fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, 
     scope.launch {
       error = connect(current.copy(host = host.trim(), username = username.trim(), password = password, shares = shares.trim(), name = name.trim()))
       isConnecting = false
-      if (error == null) onDone()
+      if (error == null) next()
     }
   }
 
@@ -123,9 +130,24 @@ fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, 
         Line(Ask.Password, password, KeyboardType.Password) { password = it }
         Line(Ask.Shares, shares) { shares = it }
         Line(Ask.Name, name, imeAction = ImeAction.Done) { name = it }
+        if (onFolders != null) Pressable(
+          {
+            // They are those of the PC as it is saved, and what was typed would be lost.
+            val isSaved = host.trim() == current.host && username.trim() == current.username && password == current.password && shares.trim() == current.shares && name.trim() == current.name
+            if (isSaved) onFolders() else submit(onFolders)
+          },
+          Modifier.fillMaxWidth().heightIn(min = 58.dp).onFocusChanged { if (it.hasFocus) asked = Ask.Folders.ordinal }, rowShape(Ask.Folders.ordinal, Ask.entries.size),
+          rest = Panel.List.takeIf { Look.isMaterial }, lift = 1.035f,
+        ) {
+          Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+            Text(Ask.Folders.label, Modifier.width(118.dp), style = Type.Button)
+            Text(current.places.joinToString(transform = PcPlace::label).ifEmpty { "All drives" }, Modifier.weight(1f), style = Type.Body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Forward, null, Modifier.size(18.dp))
+          }
+        }
       }
       Row(Modifier.padding(top = 22.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-        PillButton(if (isConnecting) "Connecting…" else "Connect", ::submit, isMain = true, height = 50.dp)
+        PillButton(if (isConnecting) "Connecting…" else "Connect", { submit() }, isMain = true, height = 50.dp)
         if (onRemove != null) PillButton(if (isSureToRemove) "Press again to remove" else "Remove", {
           if (!isSureToRemove) isSureToRemove = true
           else if (!isConnecting) scope.launch {
@@ -157,7 +179,7 @@ fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, 
   }
 
   @Composable
-  fun Where(modifier: Modifier) = Text("Only videos in the Downloads folder of each shared drive are shown, such as D:\\Downloads.", modifier, style = Type.Note, color = Quiet)
+  fun Where(modifier: Modifier) = Text(if (onFolders == null) "The app looks for videos on all drives the PC shares. Once it is connected, you can choose folders instead." else "Under Video folders you choose where the app looks for videos.", modifier, style = Type.Note, color = Quiet)
 
   AmbientBackground(shade = 0.66f)
   Box(Modifier.fillMaxSize().imePadding()) {

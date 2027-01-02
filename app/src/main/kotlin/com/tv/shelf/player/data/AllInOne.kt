@@ -21,12 +21,12 @@ class AllInOne(private val state: LibraryState) {
     copies = (pairs.map { (p, d) -> p.id to d } + pairs.map { (p, d) -> d.id to p }).toMap()
     val repeated = pairs.map { it.second.id }.toSet()
     videos = state.videos.filter { it.id !in repeated }
-    series = Series.find(state.drives.map { it.downloads }, repeated)
+    series = Series.find(state.drives.map { it.root }, repeated)
     val inSeries = repeated + series.flatMap { it.videos }.map { it.id }
-    folders = state.drives.flatMap { it.downloads.folders }
+    folders = state.drives.flatMap { it.root.folders }
       .filterNot { folder -> folder.allVideos().all { it.id in inSeries } }
       .sortedWith(compareBy(NaturalOrder) { it.name })
-    looseVideos = state.drives.flatMap { it.downloads.videos }
+    looseVideos = state.drives.flatMap { it.root.videos }
       .filter { it.id !in inSeries }
       .sortedWith(compareBy(NaturalOrder) { it.title.name })
   }

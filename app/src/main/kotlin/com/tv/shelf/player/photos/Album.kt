@@ -2,8 +2,8 @@ package com.tv.shelf.player.photos
 
 import com.tv.shelf.player.data.PcShare
 import com.tv.shelf.player.data.driveLetter
-import com.tv.shelf.player.smb.DownloadsScanner
 import com.tv.shelf.player.smb.RemoteFiles
+import com.tv.shelf.player.smb.VideoScanner
 import com.tv.shelf.player.smb.apiStatus
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -57,7 +57,7 @@ class PhotoScanner(private val files: RemoteFiles) {
       .map { Photo(share, child(it.name), it.sizeBytes, it.modifiedMillis) }
       .sortedWith(compareByDescending<Photo> { it.modifiedMillis }.thenBy { it.name })
     if (photos.isNotEmpty()) onAlbum(Album(share, path, name, photos))
-    if (depth < MAX_DEPTH) entries.filter { it.isDirectory && !it.isHidden && !it.name.startsWith('.') && !DownloadsScanner.isSkipped(it.name) }
+    if (depth < MAX_DEPTH) entries.filter { it.isDirectory && !it.isHidden && !it.name.startsWith('.') && !VideoScanner.isSkipped(it.name) }
       .forEach { visit(share, child(it.name), it.name, depth + 1, onAlbum) }
   }
 

@@ -194,7 +194,7 @@ class Explorer(private val context: Context, private val library: LibraryReposit
     return if (refused == 0) null else if (refused == 1) "1 folder did not let the app in." else "$refused folders did not let the app in."
   }
 
-  /** What the player can go on with. It knows the videos in Downloads by itself, but not the others. */
+  /** What the player can go on with. It knows the videos in the library by itself, but not the others. */
   @Volatile private var playing = emptyList<Video>()
   fun offer(videos: List<Video>) { playing = videos }
   fun queueWith(id: String): List<Video> = playing.takeIf { all -> all.any { it.id == id } }.orEmpty()
@@ -266,8 +266,7 @@ class Explorer(private val context: Context, private val library: LibraryReposit
     listings.clear()
     mutableChanges.update { it + 1 }
     gallery.forget()
-    val isInLibrary = places.any { (share, path) -> library.state.value.drives.any { it.share == share && (isWithin(it.downloads.path, path) || isWithin(path, it.downloads.path)) } }
-    if (isInLibrary) library.refresh()
+    library.lookAgain(places)
   }
 
   private val mutableHeld = MutableStateFlow<Held?>(null)

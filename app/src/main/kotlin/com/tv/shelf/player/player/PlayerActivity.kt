@@ -1,11 +1,13 @@
 package com.tv.shelf.player.player
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -21,6 +23,7 @@ import android.view.SurfaceView
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager
+import android.view.accessibility.CaptioningManager
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import androidx.activity.ComponentActivity
@@ -28,6 +31,7 @@ import androidx.activity.addCallback
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.view.WindowCompat
@@ -48,7 +52,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.extractor.metadata.Chapter
 import androidx.media3.session.MediaSession
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import com.tv.shelf.player.R
@@ -161,6 +167,7 @@ class PlayerActivity : ComponentActivity() {
 
   override fun onStart() {
     super.onStart()
+    app.library.isWatching.value = true
     if (queue.isNotEmpty()) startPlayer()
   }
 
@@ -177,6 +184,7 @@ class PlayerActivity : ComponentActivity() {
 
   override fun onStop() {
     super.onStop()
+    app.library.isWatching.value = false
     over.skippingTo?.let { player?.seekTo(it) }
     forgetSkip()
     saveProgress()

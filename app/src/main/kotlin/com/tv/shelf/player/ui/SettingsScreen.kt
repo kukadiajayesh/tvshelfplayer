@@ -37,15 +37,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Text
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tv.shelf.player.account.Account
 import com.tv.shelf.player.account.AccountState
 import com.tv.shelf.player.account.SyncStatus
@@ -76,7 +79,7 @@ fun SettingsScreen(state: LibraryState, drive: DriveStatus, onPc: (PcConfig) -> 
   )
   val pcs = state.pcs.map { pc ->
     val problem = state.problems[pc.id]
-    val count = state.drives.filter { PcShare.pcId(it.share) == pc.id }.sumOf { it.downloads.videoCount }
+    val count = state.drives.filter { PcShare.pcId(it.share) == pc.id }.sumOf { it.root.videoCount }
     val skipped = state.skipped[pc.id]?.let { "Skipped: ${it.joinToString()}." }
     val address = "At ${pc.host}" + if (pc.username.isNotBlank()) ", signed in as ${pc.username}." else "."
     Setting(

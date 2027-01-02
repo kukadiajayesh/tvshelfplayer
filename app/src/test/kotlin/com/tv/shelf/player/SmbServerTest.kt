@@ -1,11 +1,12 @@
 package com.tv.shelf.player
 
-import com.tv.shelf.player.data.PcConfig
-import com.tv.shelf.player.smb.DownloadsScanner
-import com.tv.shelf.player.smb.SmbPool
-import com.tv.shelf.player.smb.apiStatus
 import com.hierynomus.mserref.NtStatus
+import com.tv.shelf.player.data.PcConfig
+import com.tv.shelf.player.smb.SmbPool
+import com.tv.shelf.player.smb.VideoScanner
+import com.tv.shelf.player.smb.apiStatus
 import java.io.IOException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -28,9 +29,9 @@ class SmbServerTest {
   @Test fun findsAndReadsVideos() = SmbPool(config).use { pool ->
     val shares = pool.shareNames()
     println("shares: $shares")
-    val drives = shares.mapNotNull { DownloadsScanner(pool).scan(it) }
-    drives.forEach { d -> d.downloads.allVideos().forEach { println("${d.label} ${it.title} ${it.path} ${it.subtitles}") } }
-    val video = drives.flatMap { it.downloads.allVideos() }.first()
+    val drives = runBlocking { shares.flatMap { VideoScanner(pool).scan(it) } }
+    drives.forEach { d -> d.root.allVideos().forEach { println("${d.label} ${it.title} ${it.path} ${it.subtitles}") } }
+    val video = drives.flatMap { it.root.allVideos() }.first()
     pool.open(video.share, video.path).use { file ->
       val buffer = ByteArray(64 * 1024)
       assertTrue(file.read(buffer, 0L, 0, buffer.size) > 0)

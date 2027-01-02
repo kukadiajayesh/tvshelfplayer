@@ -5,6 +5,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -20,13 +22,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -34,12 +39,15 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.tv.shelf.player.data.AllInOne
+import com.tv.shelf.player.data.LibraryRepository
+import com.tv.shelf.player.data.LibraryState
 import com.tv.shelf.player.data.PcConfig
 import com.tv.shelf.player.data.Series
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.files.Entry
 import com.tv.shelf.player.files.isSound
 import com.tv.shelf.player.movies.Films
+import com.tv.shelf.player.movies.MovieInfo
 import com.tv.shelf.player.movies.infoKey
 import com.tv.shelf.player.player.OtherPlayer
 import com.tv.shelf.player.player.PlayerActivity
@@ -49,6 +57,7 @@ import com.tv.shelf.player.ui.APP_NAME
 import com.tv.shelf.player.ui.AccountScreen
 import com.tv.shelf.player.ui.AlbumScreen
 import com.tv.shelf.player.ui.Ambience
+import com.tv.shelf.player.ui.AmbientBackground
 import com.tv.shelf.player.ui.ConnectionScreen
 import com.tv.shelf.player.ui.DeleteDialog
 import com.tv.shelf.player.ui.DriveFolderScreen
@@ -75,14 +84,31 @@ import com.tv.shelf.player.ui.SettingsScreen
 import com.tv.shelf.player.ui.ToDelete
 import com.tv.shelf.player.ui.TorrentScreen
 import com.tv.shelf.player.ui.TvShelfPlayerTheme
+import com.tv.shelf.player.ui.VideoFoldersScreen
 import com.tv.shelf.player.ui.currentLayout
+import com.tv.shelf.player.ui.details
 import com.tv.shelf.player.ui.isTv
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    app.library.viewerIsBusy()
+    return super.dispatchKeyEvent(event)
+  }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    app.library.viewerIsBusy()
+    return super.dispatchTouchEvent(event)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     // Opened from another place than the last time, Android puts a second one on top of the player that is still open.
@@ -146,6 +172,8 @@ private const val SETTINGS = "settings"
 private const val NEW_PC = "new-pc"
 /** Followed by the id of a PC. */
 private const val PC = "pc-settings:"
+/** Followed by the id of a PC. */
+private const val VIDEO_FOLDERS = "video-folders:"
 private const val DRIVE = "drive"
 /** Followed by the id of a folder in Google Drive, a line and its name. */
 private const val DRIVE_FOLDER = "drive-folder:"
@@ -261,7 +289,10 @@ private fun Screens() {
         val drive by context.app.drive.status.collectAsStateWithLifecycle()
         SettingsScreen(state, drive, onPc = { open(PC + it.id) }, onAdd = { open(NEW_PC) }, onDrive = { open(DRIVE) }, player = usualPlayer?.label ?: APP_NAME, onPlayer = { open(PLAYER) }, onAccount = { open(ACCOUNT) })
       }
-      NEW_PC -> ConnectionScreen(PcConfig(), { library.connect(it, isNew = true) }, onRemove = null, onDone = ::back)
+      NEW_PC -> ConnectionScreen(PcConfig(), { library.connect(it, isNew = true) }, onRemove = null, onFolders = null) {
+        back()
+        open(VIDEO_FOLDERS + library.state.value.pcs.last().id)
+      }
       GALLERY -> GalleryScreen(onAlbum = { open(ALBUM + it.id) }, onGoogle = { open(GOOGLE_PHOTOS) })
       GOOGLE_PHOTOS -> GooglePhotosScreen(context.app.gallery.google, context.app.gallery.albums, onDone = ::back)
       TORRENT -> TorrentScreen(progress) { context.startActivity(PlayerActivity.intent(context, it)) }
@@ -294,8 +325,15 @@ private fun Screens() {
       } else if (screen.startsWith(PC)) {
         // As it was when the screen opened: removing it must not close the screen before that is finished.
         val pc = remember { state.pcs.firstOrNull { PC + it.id == screen } }
-        if (pc != null) ConnectionScreen(pc, { library.connect(it, isNew = false) }, onRemove = { library.remove(pc.id) }, onDone = ::back)
+        if (pc != null) ConnectionScreen(pc.copy(folders = state.pcs.firstOrNull { it.id == pc.id }?.folders ?: pc.folders), { library.connect(it, isNew = false) }, onRemove = { library.remove(pc.id) }, onFolders = { open(VIDEO_FOLDERS + pc.id) }, onDone = ::back)
         else LaunchedEffect(Unit) { back() }
+      } else if (screen.startsWith(VIDEO_FOLDERS)) {
+        val pc = remember { library.state.value.pcs.firstOrNull { VIDEO_FOLDERS + it.id == screen } }
+        if (pc != null) VideoFoldersScreen(pc, { library.foldersIn(pc, it) }) {
+          // Otherwise what another device has chosen meanwhile stays.
+          if (it != pc.places) library.lookIn(pc.id, it)
+          back()
+        } else LaunchedEffect(Unit) { back() }
       } else if (screen.startsWith(FILM)) {
         val film = remember(all, screen) { (all.videos + state.videos).firstOrNull { FILM + it.id == screen } }
         val info = film?.let { movies[it.infoKey] }

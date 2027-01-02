@@ -6,8 +6,8 @@ import com.tv.shelf.player.data.Subtitle
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.data.VideoTitle
 import com.tv.shelf.player.data.driveLetter
-import com.tv.shelf.player.smb.DownloadsScanner
 import com.tv.shelf.player.smb.RemoteEntry
+import com.tv.shelf.player.smb.VideoScanner
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
@@ -35,11 +35,11 @@ data class Entry(
   val kind: Kind by lazy(LazyThreadSafetyMode.PUBLICATION) {
     when {
       isFolder -> Kind.Folder
-      extension in DownloadsScanner.VIDEO_EXTENSIONS -> if (DownloadsScanner.isCode(name, sizeBytes)) Kind.Text else Kind.Video
+      extension in VideoScanner.VIDEO_EXTENSIONS -> if (VideoScanner.isCode(name, sizeBytes)) Kind.Text else Kind.Video
       extension in SOUND -> Kind.Sound
       extension in PHOTO -> Kind.Photo
       extension == "torrent" -> Kind.Torrent
-      extension in TEXT || extension in DownloadsScanner.SUBTITLE_EXTENSIONS -> Kind.Text
+      extension in TEXT || extension in VideoScanner.SUBTITLE_EXTENSIONS -> Kind.Text
       extension in ARCHIVE -> Kind.Archive
       extension in DOCUMENT -> Kind.Document
       else -> Kind.Other
@@ -126,11 +126,11 @@ fun freeName(name: String, isFolder: Boolean, isTaken: (String) -> Boolean): Str
 /** The videos among [entries], which are everything in one folder, with their subtitles. */
 fun videosIn(entries: List<Entry>): List<Video> {
   val videos = entries.filter { it.kind == Kind.Video }
-  val subtitles = entries.filter { it.extension in DownloadsScanner.SUBTITLE_EXTENSIONS && !it.isFolder }
+  val subtitles = entries.filter { it.extension in VideoScanner.SUBTITLE_EXTENSIONS && !it.isFolder }
   return videos.map { video ->
     Video(
       video.share, video.path, VideoTitle.parse(video.name), video.sizeBytes, video.modifiedMillis,
-      subtitles.filter { DownloadsScanner.ownsSubtitle(video.name, it.name, isOnlyVideo = videos.size == 1) }.map { Subtitle(it.path, DownloadsScanner.subtitleLabel(it.name, video.name)) },
+      subtitles.filter { VideoScanner.ownsSubtitle(video.name, it.name, isOnlyVideo = videos.size == 1) }.map { Subtitle(it.path, VideoScanner.subtitleLabel(it.name, video.name)) },
     )
   }
 }

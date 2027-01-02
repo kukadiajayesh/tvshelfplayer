@@ -8,8 +8,8 @@ import com.tv.shelf.player.data.PcConfig
 import com.tv.shelf.player.data.Progress
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.data.VideoTitle
-import com.tv.shelf.player.gdrive.DriveFile
 import com.tv.shelf.player.files.Kind
+import com.tv.shelf.player.gdrive.DriveFile
 import com.tv.shelf.player.gdrive.DriveTree
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -18,7 +18,7 @@ class AllInOneTest {
   private fun file(name: String, parent: String = "root", size: Long = 1, type: String = "video/x-matroska") =
     DriveFile("id-$name", name, type, parent, size)
   private fun folder(name: String, parent: String = "root") = file(name, parent, 0, DriveTree.FOLDER_TYPE)
-  private fun tree(vararg files: DriveFile) = DriveTree.build(files.toList(), "root").downloads
+  private fun tree(vararg files: DriveFile) = DriveTree.build(files.toList(), "root").root
 
   private fun pc(vararg files: Pair<String, Long>) = Drive(
     "H",
@@ -82,7 +82,7 @@ class AllInOneTest {
       pc,
       tree(file("Film.2020.1080p.CD2.mkv", size = 650), file("Film.2020.1080p.CD1.mkv", size = 700), file("Other.2021.1080p.Trailer.mkv", size = 20)),
     )
-    assertEquals(listOf(700L, 650L), pc.downloads.videos.take(2).map { all.copyOf(it)!!.sizeBytes })
+    assertEquals(listOf(700L, 650L), pc.root.videos.take(2).map { all.copyOf(it)!!.sizeBytes })
     assertEquals(4, all.videos.size)
   }
 
@@ -120,7 +120,7 @@ class AllInOneTest {
   @Test fun fallsBackToDriveWhenThePcIsGone() {
     val files = tree(file("Film.2020.1080p.mkv", size = 9))
     val pc = pc("Film.2020.1080p.mkv" to 10L)
-    val film = pc.downloads.videos.single()
+    val film = pc.root.videos.single()
     assertEquals("H", all(pc, files).playable(film).share)
     assertEquals(DriveTree.SHARE, all(pc, files, isPcReachable = false).playable(film).share)
   }
@@ -128,7 +128,7 @@ class AllInOneTest {
   @Test fun continuesFromEitherCopy() {
     val pc = pc("Film.2020.1080p.mkv" to 10L)
     val all = all(pc, tree(file("Film.2020.1080p.mkv", size = 9)))
-    val film = pc.downloads.videos.single()
+    val film = pc.root.videos.single()
     val newer = Progress(60_000, 100_000, updatedAt = 2)
     assertEquals(newer, all.progress(film, mapOf(film.id to Progress(20_000, 100_000, 1), all.copyOf(film)!!.id to newer)))
   }

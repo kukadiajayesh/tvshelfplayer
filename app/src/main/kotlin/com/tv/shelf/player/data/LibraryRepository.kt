@@ -5,13 +5,13 @@ import com.hierynomus.mserref.NtStatus
 import com.hierynomus.smbj.share.File
 import com.rapid7.client.dcerpc.RPCException
 import com.tv.shelf.player.smb.Doomed
-import com.tv.shelf.player.smb.DownloadsScanner
 import com.tv.shelf.player.smb.Eraser
 import com.tv.shelf.player.smb.FilesOfPc
 import com.tv.shelf.player.smb.NotDeletable
 import com.tv.shelf.player.smb.PartlyDeleted
 import com.tv.shelf.player.smb.RemoteFiles
 import com.tv.shelf.player.smb.SmbPool
+import com.tv.shelf.player.smb.VideoScanner
 import com.tv.shelf.player.smb.apiStatus
 import com.tv.shelf.player.smb.asIOException
 import com.tv.shelf.player.smb.causes
@@ -30,9 +30,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -56,16 +58,16 @@ data class LibraryState(
   val skipped: Map<String, List<String>> = emptyMap(),
 ) {
   val error: String? get() = problems.values.joinToString(" ").ifEmpty { null }
-  val videos: List<Video> by lazy { drives.flatMap { it.downloads.allVideos() } }
+  val videos: List<Video> by lazy { drives.flatMap { it.root.allVideos() } }
 
-  fun folder(id: String): Folder? = drives.firstNotNullOfOrNull { it.downloads.find(id) }
+  fun folder(id: String): Folder? = drives.firstNotNullOfOrNull { it.root.find(id) }
 
-  /** The rest of a series folder plays on by itself; loose files in Downloads do not. */
+  /** The rest of a series folder plays on by itself; loose files do not. */
   fun queueFor(video: Video): List<Video> {
-    val parent = drives.firstNotNullOfOrNull { it.downloads.parentOf(video) }
-    val isDriveRoot = drives.any { it.downloads.id == parent?.id }
+    val parent = drives.firstNotNullOfOrNull { it.root.parentOf(video) }
+    val isDriveRoot = drives.any { it.root.id == parent?.id }
     if (parent == null || isDriveRoot) return listOf(video)
-    // Videos lifted out of their own folders (see DownloadsScanner) are separate films, not episodes.
+    // Videos lifted out of their own folders (see VideoScanner) are separate films, not episodes.
     return parent.videos.filter { it.directory == video.directory }
   }
 }
@@ -80,6 +82,13 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
   private val changes = Mutex()
   private var scan: Job? = null
   private var lastScanAt = 0L
+  /** How long that scan took. Whole drives are not looked through all the time. */
+  private var tookMs = 0L
+  /** While somebody watches a film, it gets all of the network, and looking for others waits. */
+  val isWatching = MutableStateFlow(false)
+  /** Somebody is moving around in the app, which should not stutter for the sake of videos that may be new. */
+  fun viewerIsBusy() { busyUntil = SystemClock.elapsedRealtime() + 700 }
+  @Volatile private var busyUntil = 0L
 
   /** Opens a file on whichever PC [share] is. Blocks. */
   fun open(share: String, path: String): File = pool(PcShare.pcId(share)).open(PcShare.name(share), path)
@@ -99,20 +108,26 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
   /** Whether the PC did answer, only not as hoped. */
   fun isRefusal(e: IOException) = e.apiStatus() != null
 
-  /** The torrent files right in the Downloads folders of the PCs, the newest first. */
+  /** The torrent files right in the Downloads folders of the PCs, the newest first. Wherever the app looks for videos. */
   suspend fun torrentFiles(): FoundTorrents = coroutineScope {
     val state = mutableState.value
-    val answers = state.drives.map { drive ->
+    val places = state.drives.groupBy({ it.share }, { it.root.path }).flatMap { (share, paths) ->
+      // Some may have no videos yet, and are not among the places with any.
+      val accounts = paths.filter { it.startsWith("Users\\", ignoreCase = true) }.map { it.split('\\').take(2).joinToString("\\") + "\\Downloads" }
+      if (VideoScanner.isDownloads(PcShare.name(share))) listOf(share to "")
+      else (paths.filter { VideoScanner.isDownloads(it.substringAfterLast('\\')) } + "Downloads" + accounts).distinctBy { it.lowercase() }.map { share to it }
+    }
+    val answers = places.map { (share, path) ->
       async {
-        val pool = pools[PcShare.pcId(drive.share)] ?: return@async null
+        val pool = pools[PcShare.pcId(share)] ?: return@async null
         // Not as a part of this: the drives of a PC that is off wait for each other, and nobody can interrupt that.
-        val answer = scope.async(Dispatchers.IO) { runCatching { pool.list(PcShare.name(drive.share), drive.downloads.path) }.getOrNull() }
+        val answer = scope.async(Dispatchers.IO) { runCatching { pool.list(PcShare.name(share), path) }.getOrElse { if (it.apiStatus() in GONE) emptyList() else null } }
         val entries = withTimeoutOrNull(ANSWER_MS) { answer.await() } ?: return@async null
         entries.filter { !it.isDirectory && it.name.endsWith(".torrent", ignoreCase = true) }
-          .map { FoundTorrent(it.name.dropLast(8), drive.share, if (drive.downloads.path.isEmpty()) it.name else "${drive.downloads.path}\\${it.name}", it.modifiedMillis) }
+          .map { FoundTorrent(it.name.dropLast(8), share, if (path.isEmpty()) it.name else "$path\\${it.name}", it.modifiedMillis) }
       }
     }.awaitAll()
-    val silent = state.drives.filterIndexed { index, _ -> answers[index] == null }.map { PcShare.pcId(it.share) }.toSet()
+    val silent = places.filterIndexed { index, _ -> answers[index] == null }.map { (share, _) -> PcShare.pcId(share) }.toSet()
     FoundTorrents(answers.filterNotNull().flatten().sortedByDescending { it.modifiedMillis }, state.pcs.filter { it.id in silent }.map { it.label })
   }
 
@@ -141,7 +156,7 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
   /** Scans when nothing has been loaded yet or the list is old, and otherwise only what failed. Cheap to call often. */
   fun refreshIfStale() {
     if (scan?.isActive == true) return
-    val isOld = lastScanAt == 0L || SystemClock.elapsedRealtime() - lastScanAt > STALE_MS
+    val isOld = lastScanAt == 0L || SystemClock.elapsedRealtime() - lastScanAt > maxOf(STALE_MS, (tookMs * 20).coerceAtMost(LONG_STALE_MS))
     if (isOld) refresh() else mutableState.value.let { state -> scan(state.pcs.filter { it.id in state.problems }) }
   }
 
@@ -154,14 +169,64 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
     // Marked right away, so nobody takes the moment before the scan starts for the end of one.
     mutableState.update { it.copy(isScanning = true, problems = it.problems - pcs.map { pc -> pc.id }.toSet()) }
     scan = scope.launch {
+      val startedAt = SystemClock.elapsedRealtime()
       val answered = coroutineScope { pcs.map { async { refresh(it) } }.awaitAll() }
       mutableState.update { it.copy(isScanning = false) }
       if (answered.any { it }) {
-        if (pcs.size == mutableState.value.pcs.size) lastScanAt = SystemClock.elapsedRealtime()
+        if (pcs.size == mutableState.value.pcs.size) {
+          lastScanAt = SystemClock.elapsedRealtime()
+          tookMs = lastScanAt - startedAt
+        }
         save()
       }
     }
   }
+
+  private val changedShares = mutableSetOf<String>()
+  private var secondLook: Job? = null
+
+  /** Something has changed at these places, each a share and a path. If it looks for videos there, it looks at those drives again, after what is going on now. */
+  fun lookAgain(places: List<Pair<String, String>>) {
+    val shares = places.filter { (share, path) ->
+      val place = if (path.isEmpty()) PcShare.name(share) else "${PcShare.name(share)}\\$path"
+      val chosen = mutableState.value.pcs.firstOrNull { it.id == PcShare.pcId(share) }?.places ?: return@filter false
+      chosen.isEmpty() || chosen.any { PcPlace.isWithin(it, place) || PcPlace.isWithin(place, it) }
+    }.map { it.first }
+    synchronized(changedShares) {
+      changedShares += shares
+      if (changedShares.isNotEmpty() && secondLook == null) secondLook = scope.launch { lookAtChanged() }
+    }
+  }
+
+  private suspend fun lookAtChanged() {
+    while (true) {
+      // Often there is more to come.
+      delay(1_500)
+      scan?.join()
+      val share = synchronized(changedShares) { changedShares.firstOrNull().also { if (it == null) secondLook = null else changedShares -= it } } ?: return
+      val pc = mutableState.value.pcs.firstOrNull { it.id == PcShare.pcId(share) } ?: continue
+      val pool = pools[pc.id] ?: continue
+      try {
+        val paths = pc.places.filter { PcPlace.share(it).equals(PcShare.name(share), ignoreCase = true) }.map(PcPlace::path).ifEmpty { listOf("") }
+        val scanner = scannerFor(pc, pool)
+        val found = paths.flatMap { scanner.scan(share, it) }
+        mutableState.update { state ->
+          if (pc !in state.pcs) return@update state
+          val at = state.drives.indexOfFirst { it.share == share }.let { if (it < 0) state.drives.size else it }
+          val others = state.drives.filter { it.share != share }
+          state.copy(drives = VideoScanner.withoutRepeats(others.take(at) + found + others.drop(at)))
+        }
+        save()
+      } catch (_: IOException) {
+        // The next scan will say what is wrong.
+      }
+    }
+  }
+
+  private fun scannerFor(pc: PcConfig, pool: SmbPool) = VideoScanner(FilesOfPc(pc.id, pool), rest = {
+    isWatching.first { !it }
+    if (SystemClock.elapsedRealtime() < busyUntil) delay(400)
+  })
 
   private suspend fun refresh(pc: PcConfig): Boolean {
     fun failed(problem: String) =
@@ -171,7 +236,7 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
       return false
     }
     return try {
-      val (drives, skipped) = scan(pc, pools.getValue(pc.id))
+      val (drives, skipped) = scan(pc, pools.getValue(pc.id)) { drive -> mutableState.update { it.with(drive) } }
       mutableState.update { it.with(pc, drives, skipped) }
       true
     } catch (e: CancellationException) {
@@ -181,6 +246,16 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
       failed(explain(e, pc))
       false
     }
+  }
+
+  /** In the place of what was there last time. What is gone from a PC goes when the scan is finished. */
+  private fun LibraryState.with(found: Drive): LibraryState {
+    val at = drives.indexOfFirst { it.share == found.share && it.root.path == found.root.path }
+    if (pcs.none { it.id == PcShare.pcId(found.share) } || at >= 0 && drives[at] == found) return this
+    val now = if (at < 0) drives + found else drives.toMutableList().also { it[at] = found }
+    // Other folders may have been chosen since, one inside the other. No video may be there twice.
+    val ids = found.root.allVideos().map { it.id }.toSet()
+    return copy(drives = VideoScanner.withoutRepeats(now.filter { it === found || it.share != found.share || it.root.allVideos().none { video -> video.id in ids } }))
   }
 
   private fun LibraryState.with(pc: PcConfig, found: List<Drive>, skippedShares: List<String>) = copy(
@@ -196,19 +271,21 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
 
   /**
    * Tries [config] and keeps it only if it works: instead of the PC with the same id, or as another one if [isNew].
-   * Returns what went wrong, or null.
+   * Returns what went wrong, or null. Its videos are looked for afterwards, which can take a while.
    */
   suspend fun connect(config: PcConfig, isNew: Boolean): String? {
     val others = mutableState.value.pcs.filter { isNew || it.id != config.id }
     if (others.any { it.host.equals(config.host, ignoreCase = true) && it.username.equals(config.username, ignoreCase = true) }) {
       return "${config.host} is in your list already. Choose it there to change it."
     }
-    val pc = if (!isNew) config else config.copy(id = if (others.isEmpty()) "" else withContext(Dispatchers.IO) { store.newId() })
+    // The folders have a page of their own, where they may have been changed since.
+    val pc = if (!isNew) config.copy(folders = mutableState.value.pcs.firstOrNull { it.id == config.id }?.folders.orEmpty())
+    else config.copy(id = if (others.isEmpty()) "" else withContext(Dispatchers.IO) { store.newId() })
     val pool = SmbPool(pc)
     try {
-      val (drives, skipped) = scan(pc, pool)
+      tryOut(pc, pool)
       // Leaving the screen may stop the attempt, but not the change halfway.
-      scope.async { keep(pc, isNew, pool, drives, skipped) }.await()
+      scope.async { keep(pc, isNew, pool) }.await()
       return null
     } catch (e: Exception) {
       if (e is CancellationException) {
@@ -221,24 +298,83 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
     }
   }
 
-  private suspend fun keep(pc: PcConfig, isNew: Boolean, pool: SmbPool, drives: List<Drive>, skipped: List<String>) = changes.withLock {
-    val wasScanning = scan?.isActive == true
+  /** Fails unless at least one of its drives can be opened. */
+  private suspend fun tryOut(pc: PcConfig, pool: SmbPool) = runInterruptible(Dispatchers.IO) {
+    val shares = pool.shareNames()
+    if (shares.isEmpty()) throw sharesNothing(pc)
+    var problem: IOException? = null
+    val isOpen = shares.any { share ->
+      try {
+        pool.list(share, "")
+        true
+      } catch (e: IOException) {
+        // The PC refused this one drive. Anything else means the PC itself is gone.
+        if (e.apiStatus() == null) throw e
+        problem = problem ?: e
+        false
+      }
+    }
+    if (!isOpen) throw problem!!
+  }
+
+  private suspend fun keep(pc: PcConfig, isNew: Boolean, pool: SmbPool) = changes.withLock {
     scan?.cancelAndJoin()
     val before = mutableState.value.pcs
     val pcs = if (isNew || before.none { it.id == pc.id }) before + pc else before.map { if (it.id == pc.id) pc else it }
     // First, so that nothing has changed yet if the TV cannot save it.
     withContext(Dispatchers.IO) { store.save(pcs, changed = pc) }
     val old = pools.put(pc.id, pool)
-    mutableState.update { it.copy(pcs = pcs, isScanning = false).with(pc, drives, skipped) }
+    val isSame = before.any { it.id == pc.id && it.owner == pc.owner }
+    mutableState.update { state ->
+      state.copy(
+        pcs = pcs,
+        // What was found with another address or account says nothing about this one.
+        drives = state.drives.filter { isSame || PcShare.pcId(it.share) != pc.id },
+        skipped = state.skipped - pc.id,
+        problems = state.problems - pc.id,
+        unreachable = state.unreachable - pc.id,
+      )
+    }
     save()
     if (old != null) withContext(Dispatchers.IO) { old.close() }
-    // The other PCs were interrupted for this.
-    if (wasScanning) refresh()
+    refresh()
+  }
+
+  /** From now on looks for videos only in these [places] of a PC, or everywhere if there are none. */
+  fun lookIn(pcId: String, places: List<String>) {
+    scope.launch {
+      changes.withLock {
+        val before = mutableState.value.pcs
+        val pc = before.firstOrNull { it.id == pcId }?.copy(folders = places.joinToString("|")) ?: return@withLock
+        if (pc in before) return@withLock
+        scan?.cancelAndJoin()
+        val pcs = before.map { if (it.id == pcId) pc else it }
+        withContext(Dispatchers.IO) { store.save(pcs, changed = pc, keepsPassword = true) }
+        // What it has found so far stays until it has looked again.
+        mutableState.update { it.copy(pcs = pcs) }
+        save()
+        refresh()
+      }
+    }
+  }
+
+  /** The folders in a [place] of a PC, or its drives, to choose from. */
+  suspend fun foldersIn(pc: PcConfig, place: String?): Result<List<String>> = if (pc.needsPassword) Result.failure(IOException("Enter the password for ${pc.username} first.")) else try {
+    Result.success(runInterruptible(Dispatchers.IO) {
+      val pool = pool(pc.id)
+      if (place == null) pool.shareNames()
+      else pool.list(PcPlace.share(place), PcPlace.path(place)).filter { it.isDirectory && !it.isHidden }.map { "$place\\${it.name}" }.sortedWith(NaturalOrder)
+    })
+  } catch (e: CancellationException) {
+    throw e
+  } catch (e: Exception) {
+    currentCoroutineContext().ensureActive()
+    Result.failure(IOException(explain(e, pc)))
   }
 
   /**
    * Takes over what another device of the viewer has changed, without trying whether it works: [new] PCs, [changed] ones and
-   * the ids of [removed] ones. They come without passwords: a changed one keeps its own if it is still the same account,
+   * the ids of [removed] ones. Where one comes without a password, a changed one keeps its own if it is still the same account,
    * and the others are asked for it in Settings. Returns the ids of the new ones.
    */
   suspend fun adopt(new: List<PcConfig>, changed: List<PcConfig>, removed: Set<String>): List<String> = scope.async {
@@ -252,7 +388,7 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
       val pcs = stay + added
       withContext(Dispatchers.IO) {
         store.save(pcs)
-        different.forEach { pc -> store.save(pcs, changed = pc, keepsPassword = before.any { it.id == pc.id && it.isSameAccount(pc) }) }
+        different.forEach { pc -> store.save(pcs, changed = pc, keepsPassword = before.any { it.id == pc.id && it.isSameAccount(pc) && it.password == pc.password }) }
       }
       val old = removed.mapNotNull { pools.remove(it) } + (different + added).mapNotNull { pools.put(it.id, SmbPool(it)) }
       mutableState.update { state ->
@@ -296,17 +432,20 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
     }
   }.await()
 
-  private fun eraser(share: String): Eraser {
-    val downloads = mutableState.value.drives.firstOrNull { it.share == share }?.downloads ?: throw NotDeletable("This drive is not in the library any more.")
+  /** For exactly these [paths], and nothing outside the folder they were found in. */
+  private fun eraser(share: String, paths: List<String>): Eraser {
+    val root = mutableState.value.drives.filter { it.share == share }.map { it.root.path }.filter { root -> paths.all { Eraser.isInside(root, it) } }.maxByOrNull { it.length }
+      ?: throw NotDeletable("It is not in your library any more.")
     val pool = pools[PcShare.pcId(share)] ?: throw NotDeletable("This PC was removed.")
-    return Eraser(pool, PcShare.name(share), downloads.path)
+    return Eraser(pool, PcShare.name(share), root)
   }
 
   /** Finds out what deleting a video, or a folder with everything in it, would delete. */
   suspend fun whatToDelete(video: Video?, folder: Folder?): Result<Doomed> = withContext(Dispatchers.IO) {
     val share = video?.share ?: folder!!.share
     try {
-      val found = runInterruptible { if (folder != null) eraser(share).folder(folder.path) else eraser(share).video(video!!) }
+      if (folder != null && VideoScanner.isBroad(share, folder.path)) throw NotDeletable("This folder may hold much more than videos. Delete it in Files, where you can see what is in it.")
+      val found = runInterruptible { eraser(share, listOf(folder?.path ?: video!!.path)).let { if (folder != null) it.folder(folder.path) else it.video(video!!) } }
       Result.success(found.copy(share = share))
     } catch (e: IOException) {
       Result.failure(NotDeletable(whyNotDeleted(e, share)))
@@ -318,7 +457,7 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
     changes.withLock {
       var wasScanning = stopScan()
       val problem = try {
-        withContext(Dispatchers.IO) { eraser(doomed.share).erase(doomed) }
+        withContext(Dispatchers.IO) { eraser(doomed.share, doomed.files.map { it.path } + doomed.folders).erase(doomed) }
         null
       } catch (e: PartlyDeleted) {
         DeleteProblem("${if (e.count == 1) "1 file is" else "${e.count} files are"} gone, ${if (e.all) "only the folder is still there" else "the rest is still there"}. ${whyNotDeleted(e.cause as IOException, doomed.share)}", isPartial = true)
@@ -328,7 +467,7 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
       // One that began in the meantime may have seen what is gone now.
       if (stopScan()) wasScanning = true
       if (problem == null) {
-        mutableState.update { state -> state.copy(drives = state.drives.map { if (it.share == doomed.share) it.copy(downloads = it.downloads.without(doomed)) else it }) }
+        mutableState.update { state -> state.copy(drives = state.drives.map { if (it.share == doomed.share) it.copy(root = it.root.without(doomed)) else it }) }
         save()
       }
       if (wasScanning || problem != null) refresh()
@@ -359,17 +498,20 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
 
   private suspend fun save() = withContext(Dispatchers.IO) { mutableState.value.let { saved.save(ownerOf(it.pcs), it.drives) } }
 
-  private fun ownerOf(pcs: List<PcConfig>) = pcs.joinToString("\n") { it.owner }
+  private fun ownerOf(pcs: List<PcConfig>) = pcs.joinToString("\n") { if (it.folders.isEmpty()) it.owner else "${it.owner}|${it.folders}" }
 
-  private suspend fun scan(pc: PcConfig, pool: SmbPool): Pair<List<Drive>, List<String>> = coroutineScope {
-    val files = FilesOfPc(pc.id, pool)
-    val shares = runInterruptible(Dispatchers.IO) { files.shareNames() }
-    if (shares.isEmpty()) throw LibraryException("${pc.label} answered, but it is not sharing any drives with this account.")
-    val scanner = DownloadsScanner(files)
-    val results = shares.map { share ->
+  private fun sharesNothing(pc: PcConfig) = LibraryException("${pc.label} answered, but it is not sharing any drives with this account.")
+
+  private suspend fun scan(pc: PcConfig, pool: SmbPool, onFound: (Drive) -> Unit): Pair<List<Drive>, List<String>> = coroutineScope {
+    // Once, before several ask at the same time.
+    runInterruptible(Dispatchers.IO) { pool.signIn() }
+    val places = pc.places.ifEmpty { runInterruptible(Dispatchers.IO) { pool.shareNames() } }
+    if (places.isEmpty()) throw sharesNothing(pc)
+    val scanner = scannerFor(pc, pool)
+    val results = places.map { place ->
       async {
-        share to try {
-          Result.success(runInterruptible(Dispatchers.IO) { scanner.scan(share) })
+        place to try {
+          Result.success(scanner.scan(PcShare.of(pc.id, PcPlace.share(place)), PcPlace.path(place), onFound))
         } catch (e: IOException) {
           // The PC refused this one drive. Anything else means the PC itself is gone.
           if (e.apiStatus() == null) throw e
@@ -378,17 +520,16 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
       }
     }.awaitAll()
 
-    val drives = results.mapNotNull { it.second.getOrNull() }
-    val skipped = results.filter { it.second.isFailure }.map { (share, result) ->
-      val denied = result.exceptionOrNull()?.apiStatus() == NtStatus.STATUS_ACCESS_DENIED
-      "${PcShare.name(share)} (${if (denied) "no permission" else "could not open"})"
+    val drives = VideoScanner.withoutRepeats(results.flatMap { it.second.getOrNull().orEmpty() })
+    val skipped = results.filter { it.second.isFailure }.map { (place, result) ->
+      val why = when (result.exceptionOrNull()?.apiStatus()) {
+        NtStatus.STATUS_ACCESS_DENIED -> "no permission"
+        in GONE -> "not there any more"
+        else -> "could not open"
+      }
+      "${PcPlace.label(place)} ($why)"
     }
-    if (drives.isEmpty()) {
-      throw LibraryException(
-        "${pc.label} has no Downloads folder on: ${shares.joinToString { PcShare.name(it) }}." +
-          if (skipped.isEmpty()) "" else " Could not open: ${skipped.joinToString()}."
-      )
-    }
+    if (drives.isEmpty()) throw LibraryException("The app could not look for videos on ${pc.label}: ${skipped.joinToString()}.")
     drives to skipped
   }
 
@@ -411,8 +552,10 @@ class LibraryRepository(private val store: ConfigStore, private val saved: Saved
 
   private companion object {
     const val STALE_MS = 5 * 60_000L
+    const val LONG_STALE_MS = 60 * 60_000L
     /** How long the viewer waits for a PC with nothing else to look at. */
     const val ANSWER_MS = 10_000L
+    val GONE = setOf(NtStatus.STATUS_OBJECT_NAME_NOT_FOUND, NtStatus.STATUS_OBJECT_PATH_NOT_FOUND, NtStatus.STATUS_NO_SUCH_FILE)
     val BAD_LOGIN = setOf(
       NtStatus.STATUS_LOGON_FAILURE,
       NtStatus.STATUS_PASSWORD_EXPIRED,

@@ -67,6 +67,9 @@ class SmbPool(private val config: PcConfig) : RemoteFiles, ErasableFiles, Closea
   private var isClosed = false
   private val shares = mutableMapOf<String, DiskShare>()
 
+  /** Only says whether the PC lets this account in. Windows may lock an account that is refused several times in a row. */
+  fun signIn() { withReconnect { session() } }
+
   /** What [shareNames] found last. */
   @Volatile private var known: List<String>? = null
 

@@ -81,7 +81,7 @@ fun FilesScreen(onDrive: (Entry) -> Unit, onGoogleDrive: () -> Unit, onAddPc: ()
         if (pcs.isNotEmpty()) RoundButton(Icons.Refresh, "Look for new drives", { explorer.findPlaces(isFresh = true) })
       }
       Text(
-        if (pcs.isEmpty()) "Look through the drives of your PC, and copy, move, rename or delete what is on them." else "Everything on the drives your PC shares, not only what is in Downloads.",
+        if (pcs.isEmpty()) "Look through the drives of your PC, and copy, move, rename or delete what is on them." else "Everything on the drives your PC shares, not only the videos.",
         Modifier.padding(top = 4.dp), style = Type.Body, color = Quiet,
       )
       if (pcs.isEmpty()) {

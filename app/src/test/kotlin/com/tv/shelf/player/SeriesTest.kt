@@ -1,13 +1,18 @@
 package com.tv.shelf.player
 
 import com.tv.shelf.player.data.AllInOne
+import com.tv.shelf.player.data.Folder
 import com.tv.shelf.player.data.LibraryState
 import com.tv.shelf.player.data.PcConfig
 import com.tv.shelf.player.data.Progress
 import com.tv.shelf.player.data.Series
-import com.tv.shelf.player.smb.DownloadsScanner
+import com.tv.shelf.player.data.Video
+import com.tv.shelf.player.data.VideoTitle
 import com.tv.shelf.player.smb.RemoteEntry
 import com.tv.shelf.player.smb.RemoteFiles
+import com.tv.shelf.player.smb.VideoScanner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -19,7 +24,7 @@ class SeriesTest {
         .map { if (path.isEmpty()) it else it.removePrefix("$path\\") }.groupBy { it.substringBefore('\\') }
         .map { (name, rest) -> RemoteEntry(name, rest.any { '\\' in it }, 1, 1) }
     }
-    return LibraryState(listOf(PcConfig("pc")), listOfNotNull(DownloadsScanner(files).scan("D")))
+    return LibraryState(listOf(PcConfig("pc")), runBlocking { VideoScanner(files, Dispatchers.Unconfined).scan("D") })
   }
   private fun all(vararg paths: String) = AllInOne(state(*paths))
   private fun Series.list() = episodes.map { "S${it.season}E${it.number} ${it.video.title.quality}" }
@@ -64,6 +69,13 @@ class SeriesTest {
     val start = show.episodes.first { it.video.title.quality == "1080p" }.video
     assertEquals(listOf("1080p", "1080p", "4K"), all.queueFor(start).map { it.title.quality })
     assertEquals(start, all.queueFor(start).first())
+  }
+
+  @Test fun namesAShowAfterTheChosenFolder() {
+    val season = Folder("D", "TV\\Friends\\Season 1", "Season 1", emptyList(), listOf(1, 2).map { Video("D", "TV\\Friends\\Season 1\\S01E0$it.mkv", VideoTitle("S01E0$it", null), 1, 1) })
+    fun find(path: String, name: String) = Series.find(listOf(Folder("D", path, name, listOf(season), emptyList())), emptySet()).map { it.name }
+    assertEquals(listOf("Friends"), find("TV\\Friends", "Friends"))
+    assertEquals(emptyList<String>(), find("Downloads", "Downloads"))
   }
 
   @Test fun startsAtTheEpisodeToWatchNext() {

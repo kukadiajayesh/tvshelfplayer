@@ -15,7 +15,7 @@ interface ErasableFiles {
 
 data class DoomedFile(val path: String, val sizeBytes: Long, val modifiedMillis: Long) {
   val name get() = path.substringAfterLast('\\')
-  val isVideo get() = path.substringAfterLast('.', "").lowercase() in DownloadsScanner.VIDEO_EXTENSIONS
+  val isVideo get() = path.substringAfterLast('.', "").lowercase() in VideoScanner.VIDEO_EXTENSIONS
 }
 
 /** Exactly what will be deleted, found out before asking. [folders] has the innermost first. */
@@ -37,7 +37,7 @@ class PartlyDeleted(val count: Int, val all: Boolean, cause: IOException) : IOEx
 
 /**
  * Deletes for good: Windows has no recycle bin for what goes over the network. So it only ever deletes what was
- * listed before and is still the same, and nothing outside [root], the Downloads folder.
+ * listed before and is still the same, and nothing outside [root], the folder the app looks in for videos.
  */
 class Eraser(
   private val files: ErasableFiles, private val share: String, private val root: String,
@@ -75,13 +75,13 @@ class Eraser(
     val file = entries.firstOrNull { !it.isDirectory && "$folder\\${it.name}".trimStart('\\') == video.path } ?: throw NotDeletable("It is not there any more. Look for new videos on Home.")
     if (file.isLink) throw NotDeletable("This is a link to another place. Delete it on the PC instead.")
     if (file.sizeBytes != video.sizeBytes || file.modifiedMillis != video.modifiedMillis) throw NotDeletable("$CHANGED $advice")
-    val others = entries.filter { it != file && !it.isDirectory && (it.extension in DownloadsScanner.VIDEO_EXTENSIONS || it.sizeBytes > LARGE) }
+    val others = entries.filter { it != file && !it.isDirectory && (it.extension in VideoScanner.VIDEO_EXTENSIONS || it.sizeBytes > LARGE) }
     val subtitles = entries.filter {
-      !it.isDirectory && !it.isLink && it.extension in DownloadsScanner.SUBTITLE_EXTENSIONS && isNamedAfter(file, it) && others.none { other -> isNamedAfter(other, it) }
+      !it.isDirectory && !it.isLink && it.extension in VideoScanner.SUBTITLE_EXTENSIONS && isNamedAfter(file, it) && others.none { other -> isNamedAfter(other, it) }
     }
     val doomed = listOf(file) + subtitles
     // A film often has a folder of its own, which would be left behind empty.
-    val isAlone = entries.size == doomed.size && isInside(root, folder)
+    val isAlone = entries.size == doomed.size && isInside(root, folder) && !VideoScanner.isBroad(share, folder)
     return Doomed(share, doomed.map { it.at(folder) }, if (isAlone) listOf(folder) else emptyList(), isOneVideo = true)
   }
 
@@ -125,9 +125,9 @@ class Eraser(
     unlessGone { files.deleteEmptyFolder(share, path) }
   }
 
-  /** Inside Downloads by its name, and really: none of the folders on the way there is a link. */
+  /** Inside [root] by its name, and really: none of the folders on the way there is a link. */
   private fun checkPlace(path: String) {
-    if (!isInside(root, path)) throw NotDeletable("Only what is inside the Downloads folder can be deleted.")
+    if (!isInside(root, path)) throw NotDeletable("Only what is inside the folders with your videos can be deleted.")
     var parent = root
     path.removePrefix(root).trimStart('\\').split('\\').dropLast(1).forEach { name ->
       if (parent to name !in safe) {
@@ -150,7 +150,7 @@ class Eraser(
 
   private fun RemoteEntry.at(folder: String) = DoomedFile(if (folder.isEmpty()) name else "$folder\\$name", sizeBytes, modifiedMillis)
   private val RemoteEntry.extension get() = name.substringAfterLast('.', "").lowercase()
-  private fun isNamedAfter(video: RemoteEntry, subtitle: RemoteEntry) = DownloadsScanner.ownsSubtitle(video.name, subtitle.name, isOnlyVideo = false)
+  private fun isNamedAfter(video: RemoteEntry, subtitle: RemoteEntry) = VideoScanner.ownsSubtitle(video.name, subtitle.name, isOnlyVideo = false)
 
   companion object {
     private const val CHANGED = "It has changed on the PC since the app last looked."

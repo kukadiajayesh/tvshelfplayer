@@ -36,13 +36,14 @@ class ConfigStore(context: Context) {
       shares = text("shares"),
       name = text("name"),
       id = id,
+      folders = text("folders"),
     )
   }
 
   /**
    * Saves that there are exactly [all]; what is not among them is forgotten, password included.
    * Only [changed] is written anew: a password that could not be read this time must not be replaced by nothing.
-   * With [keepsPassword] not even the password of that one.
+   * With [keepsPassword] not even the password of that one, if it has been saved before.
    */
   fun save(all: List<PcConfig>, changed: PcConfig? = null, keepsPassword: Boolean = false) = prefs.edit {
     val before = prefs.getString(IDS, FIRST).orEmpty().split(',').filter { it.isNotEmpty() }.map { if (it == FIRST) "" else it }
@@ -51,9 +52,10 @@ class ConfigStore(context: Context) {
       putString(key(pc.id, "host"), pc.host)
       putString(key(pc.id, "username"), pc.username)
       // None at all needs no key, which some devices cannot make.
-      if (!keepsPassword) putString(key(pc.id, "password"), if (pc.password.isEmpty()) "" else encrypt(pc.password))
+      if (!keepsPassword || !prefs.contains(key(pc.id, "host"))) putString(key(pc.id, "password"), if (pc.password.isEmpty()) "" else encrypt(pc.password))
       putString(key(pc.id, "shares"), pc.shares)
       putString(key(pc.id, "name"), pc.name)
+      putString(key(pc.id, "folders"), pc.folders)
     }
     putString(IDS, all.joinToString(",") { it.id.ifEmpty { FIRST } })
   }
@@ -98,7 +100,7 @@ class ConfigStore(context: Context) {
     const val IDS = "ids"
     const val FIRST = "first"
     const val LAST_NUMBER = "last-number"
-    val FIELDS = listOf("host", "username", "password", "shares", "name")
+    val FIELDS = listOf("host", "username", "password", "shares", "name", "folders")
     const val KEY_ALIAS = "pc-password"
     const val TRANSFORMATION = "AES/GCM/NoPadding"
     const val IV_BYTES = 12

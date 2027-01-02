@@ -10,7 +10,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 
 ## What it does
 
-- **Finds your videos** in the Downloads folder of every shared drive, on one or several PCs.
+- **Finds your videos** on every shared drive, or only in the folders you choose, on one or several PCs.
 - **Sorts them** into films, series with seasons, and folders. Copies of the same film share one page.
 - **Shows descriptions, pictures and ratings** from TMDB, if you add a key.
 - **Remembers where you stopped,** and which subtitles and sound you chose.
@@ -40,12 +40,12 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 
 ## Set up the PC
 
-1. Share the drive that has your Downloads folder: right-click it, then **Properties > Sharing > Advanced Sharing**.
+1. Share the drive that has your videos: right-click it, then **Properties > Sharing > Advanced Sharing**.
 2. Make sure your Windows account may open the share. To delete videos from the app, also tick **Change** under **Permissions**.
 3. Turn on file sharing for your network, and keep the PC awake while you watch.
 4. Note the PC's IP address, such as `192.168.1.20`. Many TVs cannot look up a PC by its name.
 
-For videos the app only looks in a folder called Downloads, and for photos also in Pictures, Photos and DCIM. It only reads the rest of a drive when you go there yourself, in **Files**.
+For videos the app looks through all shared drives, except hidden folders and those of Windows and its programs. That can take a while. To have it look only in some folders, open the PC in **Settings** and choose them under **Video folders**. Torrent files are only looked for in Downloads, and photos in Downloads, Pictures, Photos and DCIM.
 
 ## Build and install
 
@@ -165,7 +165,7 @@ The same sign-in also asks for Google Drive and Google Photos, so set those up f
 
 ## Good to know
 
-- **Deleting is permanent.** Files on a PC do not go to the recycle bin. On the pages of films and folders the app only deletes what is in Downloads. In **Files** it deletes whatever you choose, after saying exactly what that is, but not what Windows itself needs, and never anything in Google Drive.
+- **Deleting is permanent.** Files on a PC do not go to the recycle bin. On the pages of films and folders the app only deletes videos and folders it found, and no folder that lies right on a drive or in the folder of a Windows account. In **Files** it deletes whatever you choose, after saying exactly what that is, but not what Windows itself needs, and never anything in Google Drive.
 - **Copying** from one drive to another on the same PC happens on the PC. Between two PCs it goes through your device, so a cable is faster than Wi-Fi. A file only gets its name once it is complete, so nothing is lost if you stop it.
 - **Torrents** are also shared with others while you watch, and they can see the address of your network. The video is deleted from the device when you leave the page. It needs as much free space as the video is large. On a TV the easiest way is to put the `.torrent` file in the Downloads folder of a PC. Only open what you are allowed to watch.
 - **Slow right after installing:** Android compiles an app only when the device rests, and until then a TV moves about ten times slower. To have it done at once: `adb shell cmd package compile -m speed-profile -f com.tv.shelf.player`. It takes about a minute.

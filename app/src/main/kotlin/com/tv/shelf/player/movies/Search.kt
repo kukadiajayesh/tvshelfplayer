@@ -32,7 +32,7 @@ object Search {
     val covered = series.flatMap { it.videos }.map { it.id }.toSet()
     val videos = films.oneEach(all.videos.filter { it.id !in covered && matches(name(it), it.title.name) })
     fun Folder.andBelow(): Sequence<Folder> = sequenceOf(this) + folders.asSequence().flatMap { it.andBelow() }
-    val folders = state.drives.asSequence().flatMap { it.downloads.folders }.flatMap { it.andBelow() }
+    val folders = state.drives.asSequence().flatMap { it.root.folders }.flatMap { it.andBelow() }
       .filter { folder -> matches(folder.name) && folder.allVideos().any { it.id !in covered } }.toList()
     return SearchResults(series.best { it.name }, folders.best { it.name }, videos.best(::name).take(MAX_VIDEOS))
   }

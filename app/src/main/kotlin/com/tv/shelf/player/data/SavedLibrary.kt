@@ -20,7 +20,7 @@ class SavedLibrary(private val file: File) {
         out.writeUTF(owner)
         out.writeList(drives) {
           writeUTF(it.share)
-          writeFolder(it.downloads)
+          writeFolder(it.root)
         }
       }
       if (!partial.renameTo(file)) partial.delete()

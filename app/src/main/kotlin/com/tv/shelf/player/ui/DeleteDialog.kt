@@ -33,16 +33,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import com.tv.shelf.player.app
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tv.shelf.player.data.DeleteProblem
 import com.tv.shelf.player.data.Folder
 import com.tv.shelf.player.data.PcShare
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.data.isOnGoogleDrive
 import com.tv.shelf.player.smb.Doomed
+import com.tv.shelf.player.smb.VideoScanner
 import kotlinx.coroutines.launch
 
 /** Something on a PC that the viewer wants to delete: a [Video] or a [Folder]. */
@@ -53,7 +54,7 @@ val LocalDelete = staticCompositionLocalOf<(ToDelete) -> Unit> { {} }
 
 /** The app may only read Google Drive. */
 val Video.isDeletable get() = !isOnGoogleDrive
-val Folder.isDeletable get() = !isOnGoogleDrive
+val Folder.isDeletable get() = !isOnGoogleDrive && !VideoScanner.isBroad(share, path)
 
 /** What holding the card of a video does. Null where nothing can be deleted. */
 @Composable

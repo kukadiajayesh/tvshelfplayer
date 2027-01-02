@@ -7,10 +7,12 @@ import com.tv.shelf.player.data.PcConfig
 import com.tv.shelf.player.data.PcShare
 import com.tv.shelf.player.gdrive.DriveFile
 import com.tv.shelf.player.gdrive.DriveTree
-import com.tv.shelf.player.smb.DownloadsScanner
 import com.tv.shelf.player.smb.FilesOfPc
 import com.tv.shelf.player.smb.RemoteEntry
 import com.tv.shelf.player.smb.RemoteFiles
+import com.tv.shelf.player.smb.VideoScanner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -23,7 +25,7 @@ class SeveralPcsTest {
         .groupBy { it.substringBefore('\\') }.map { (name, rest) -> RemoteEntry(name, rest.any { '\\' in it }, 100, 1) }
     }
   }
-  private fun scan(id: String, pc: Pc): Drive = FilesOfPc(id, pc).let { DownloadsScanner(it).scan(it.shareNames().single())!! }
+  private fun scan(id: String, pc: Pc): Drive = FilesOfPc(id, pc).let { runBlocking { VideoScanner(it, Dispatchers.Unconfined).scan(it.shareNames().single()) }.single() }
   private val living = PcConfig("10.0.0.1", name = "Living room")
   private val office = PcConfig("10.0.0.2", id = "pc2")
 
@@ -39,7 +41,7 @@ class SeveralPcsTest {
   }
 
   @Test fun findsADownloadsShareOnAnyPc() {
-    assertEquals("a.mkv", scan("pc2", Pc("Downloads", "a.mkv")).downloads.videos.single().path)
+    assertEquals("a.mkv", scan("pc2", Pc("Downloads", "a.mkv")).root.videos.single().path)
   }
 
   @Test fun namesThePcOnlyWhenThereAreSeveral() {

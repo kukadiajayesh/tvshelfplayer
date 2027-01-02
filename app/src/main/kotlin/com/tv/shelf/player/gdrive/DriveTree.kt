@@ -8,7 +8,7 @@ import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.data.VideoTitle
 import com.tv.shelf.player.files.Entry
 import com.tv.shelf.player.files.Kind
-import com.tv.shelf.player.smb.DownloadsScanner
+import com.tv.shelf.player.smb.VideoScanner
 
 /** One entry of a Google Drive, as the Drive API describes it. */
 data class DriveFile(
@@ -60,11 +60,11 @@ object DriveTree {
 
   private fun folder(id: String, name: String, children: Map<String?, List<DriveFile>>, depth: Int): Folder {
     val entries = children[id].orEmpty()
-    val videoFiles = entries.filter { it.isVideo() && !DownloadsScanner.isSample(it.name) && !DownloadsScanner.isCode(it.name, it.sizeBytes) }
+    val videoFiles = entries.filter { it.isVideo() && !VideoScanner.isSample(it.name) && !VideoScanner.isCode(it.name, it.sizeBytes) }
     val videos = videos(videoFiles, entries)
     val folders = if (depth >= MAX_DEPTH) emptyList() else entries
       // A leading dot marks a hidden folder, as on the PC.
-      .filter { it.mimeType == FOLDER_TYPE && !it.name.startsWith('.') && !DownloadsScanner.isSkipped(it.name) }
+      .filter { it.mimeType == FOLDER_TYPE && !it.name.startsWith('.') && !VideoScanner.isSkipped(it.name) }
       .map { folder(it.id, VideoTitle.parse("${it.name}.").name, children, depth + 1) }
       .filter { it.videoCount > 0 }
     // As on the PC, a folder holding a single video is just wrapping for it.
@@ -79,10 +79,10 @@ object DriveTree {
   }
 
   private fun videos(videoFiles: List<DriveFile>, all: List<DriveFile>): List<Video> {
-    val subtitleFiles = all.filter { it.name.extension() in DownloadsScanner.SUBTITLE_EXTENSIONS }
+    val subtitleFiles = all.filter { it.name.extension() in VideoScanner.SUBTITLE_EXTENSIONS }
     return videoFiles.map { file ->
       // Drive allows videos without an extension, and the name rules expect one to drop.
-      val fileName = if (file.name.extension() in DownloadsScanner.VIDEO_EXTENSIONS) file.name else "${file.name}."
+      val fileName = if (file.name.extension() in VideoScanner.VIDEO_EXTENSIONS) file.name else "${file.name}."
       Video(
         share = SHARE,
         path = path(file),
@@ -90,8 +90,8 @@ object DriveTree {
         sizeBytes = file.sizeBytes,
         modifiedMillis = file.modifiedMillis,
         subtitles = subtitleFiles
-          .filter { DownloadsScanner.ownsSubtitle(fileName, it.name, isOnlyVideo = videoFiles.size == 1) }
-          .map { Subtitle(path(it), DownloadsScanner.subtitleLabel(it.name, fileName)) },
+          .filter { VideoScanner.ownsSubtitle(fileName, it.name, isOnlyVideo = videoFiles.size == 1) }
+          .map { Subtitle(path(it), VideoScanner.subtitleLabel(it.name, fileName)) },
         thumbnailUrl = file.thumbnailUrl,
       )
     }
@@ -101,7 +101,7 @@ object DriveTree {
 
   private fun DriveFile.isVideo() = mimeType.startsWith("video/") ||
     // Drive does not recognise every upload.
-    mimeType == "application/octet-stream" && name.extension() in DownloadsScanner.VIDEO_EXTENSIONS
+    mimeType == "application/octet-stream" && name.extension() in VideoScanner.VIDEO_EXTENSIONS
 
   private fun String.extension() = substringAfterLast('.', "").lowercase()
 }

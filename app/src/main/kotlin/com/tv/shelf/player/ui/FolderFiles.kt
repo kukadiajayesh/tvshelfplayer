@@ -276,7 +276,7 @@ fun FolderFilesScreen(folder: Entry, actions: FileActions) {
     val all = shown.filter { it.folder == entry.folder }.let { if (entry.kind == Kind.Sound) soundsIn(it) else videosIn(listing?.entries.orEmpty().filter { other -> other.kind == Kind.Text || other in it }.ifEmpty { it }) }
     val video = all.firstOrNull { it.id == entry.id } ?: (if (entry.kind == Kind.Sound) soundsIn(listOf(entry)) else videosIn(listOf(entry))).single()
     explorer.offer(if (video in all) all else listOf(video))
-    // One in Downloads the app knows better, with its series and what was watched of it on Google Drive.
+    // One in the library the app knows better, with its series and what was watched of it on Google Drive.
     return app.library.state.value.videos.firstOrNull { it.id == video.id } ?: video
   }
   fun open(entry: Entry) {

@@ -4,7 +4,7 @@ import com.tv.shelf.player.data.PcShare
 import com.tv.shelf.player.data.Subtitle
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.data.VideoTitle
-import com.tv.shelf.player.smb.DownloadsScanner
+import com.tv.shelf.player.smb.VideoScanner
 import java.net.URLDecoder
 import java.security.MessageDigest
 
@@ -57,12 +57,12 @@ data class TorrentFile(val index: Int, val path: String, val sizeBytes: Long) {
 fun videosOf(hash: String, files: List<TorrentFile>): List<Video> {
   fun extension(file: TorrentFile) = file.name.substringAfterLast('.', "").lowercase()
   fun address(file: TorrentFile) = "$hash\\${file.index}\\${file.name}"
-  val videos = files.filter { extension(it) in DownloadsScanner.VIDEO_EXTENSIONS && !DownloadsScanner.isSample(it.name) && !DownloadsScanner.isCode(it.name, it.sizeBytes) }
-  val subtitles = files.filter { extension(it) in DownloadsScanner.SUBTITLE_EXTENSIONS }
+  val videos = files.filter { extension(it) in VideoScanner.VIDEO_EXTENSIONS && !VideoScanner.isSample(it.name) && !VideoScanner.isCode(it.name, it.sizeBytes) }
+  val subtitles = files.filter { extension(it) in VideoScanner.SUBTITLE_EXTENSIONS }
   return videos.map { video ->
     Video(
       TORRENT_SHARE, address(video), VideoTitle.parse(video.name), video.sizeBytes, 0,
-      subtitles.filter { DownloadsScanner.ownsSubtitle(video.name, it.name, isOnlyVideo = videos.size == 1) }.map { Subtitle(address(it), DownloadsScanner.subtitleLabel(it.name, video.name)) },
+      subtitles.filter { VideoScanner.ownsSubtitle(video.name, it.name, isOnlyVideo = videos.size == 1) }.map { Subtitle(address(it), VideoScanner.subtitleLabel(it.name, video.name)) },
     )
   }
 }
