@@ -136,7 +136,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private const val HIDE_AFTER_MS = 4_000L
-private val PLAY_SIZE = 84.dp
+private val BUTTON_SIZE = 52.dp
 
 /** The video that plays after this one, while the viewer can still decide against it. */
 class Upcoming(val kind: String, val name: String, val about: String, val video: Video, val backdrop: String?, val seconds: Int, val onPlay: () -> Unit, val onStop: () -> Unit)
@@ -354,14 +354,14 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
         Text(formatTime(position), style = style)
         if (duration > 0) Text("-${formatTime((duration - position).coerceAtLeast(0))}", style = style)
       }
-      Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(PLAY_SIZE + 4.dp).keepsSideways()) {
-        // As many on the left as on the right, so that the big one is exactly in the middle.
+      Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(BUTTON_SIZE + 4.dp).keepsSideways()) {
+        // As many on the left as on the right, so that the main one is exactly in the middle.
         Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(if (layout.width < 600.dp) 8.dp else 12.dp), Alignment.CenterVertically) {
-          RoundButton(Icons.Previous, "Previous", { player.seekToPrevious(); state.stay() }, size = 52.dp)
-          RoundButton(Icons.Back10, "Back 10 seconds", { onSkip(-1, 0) }, size = 52.dp, iconSize = 26.dp)
-          RoundButton(if (isPlaying) Icons.Pause else Icons.Play, if (isPlaying) "Pause" else "Play", { if (isPlaying) player.pause() else player.play(); state.stay() }, Modifier.focusRequester(play), size = PLAY_SIZE, iconSize = 46.dp, isMain = true)
-          RoundButton(Icons.Forward10, "Forward 10 seconds", { onSkip(1, 0) }, size = 52.dp, iconSize = 26.dp)
-          if (hasNext) RoundButton(Icons.Next, "Next video", { player.seekToNextMediaItem(); state.stay() }, size = 52.dp) else Spacer(Modifier.size(52.dp))
+          RoundButton(Icons.Previous, "Previous", { player.seekToPrevious(); state.stay() }, size = BUTTON_SIZE)
+          RoundButton(Icons.Back10, "Back 10 seconds", { onSkip(-1, 0) }, size = BUTTON_SIZE, iconSize = 26.dp)
+          RoundButton(if (isPlaying) Icons.Pause else Icons.Play, if (isPlaying) "Pause" else "Play", { if (isPlaying) player.pause() else player.play(); state.stay() }, Modifier.focusRequester(play), size = BUTTON_SIZE, isMain = true)
+          RoundButton(Icons.Forward10, "Forward 10 seconds", { onSkip(1, 0) }, size = BUTTON_SIZE, iconSize = 26.dp)
+          if (hasNext) RoundButton(Icons.Next, "Next video", { player.seekToNextMediaItem(); state.stay() }, size = BUTTON_SIZE) else Spacer(Modifier.size(BUTTON_SIZE))
         }
       }
     }
