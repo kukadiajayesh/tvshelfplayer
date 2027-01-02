@@ -32,12 +32,12 @@ internal fun pickTorrent(here: Fields, there: Fields): Fields {
   return if ("hash" in newest || "hash" !in other) newest else newest + other.filterKeys { it == "hash" || it == "name" }
 }
 
-/** Without the password, which never leaves the device. */
-internal fun PcConfig.toFields(): Fields = mapOf("host" to host, "username" to username, "shares" to shares, "name" to name)
+/** Without the password, which only goes along encrypted, see [PasswordLock]. */
+internal fun PcConfig.toFields(): Fields = mapOf("host" to host, "username" to username, "shares" to shares, "name" to name, FOLDERS to folders)
 
 internal fun pcOf(fields: Fields): PcConfig? {
   fun text(name: String) = fields[name] as? String
-  return PcConfig(text("host")?.ifBlank { null } ?: return null, text("username") ?: return null, "", text("shares") ?: return null, text("name") ?: return null)
+  return PcConfig(text("host")?.ifBlank { null } ?: return null, text("username") ?: return null, "", text("shares") ?: return null, text("name") ?: return null, folders = text(FOLDERS).orEmpty())
 }
 
 /**

@@ -34,7 +34,7 @@ fun AccountScreen(account: Account, onDone: () -> Unit) {
           "Sign in with Google", { signIn(withFiles = true) },
           facts = listOf(
             Icons.Cloud to "Opens your Google Drive videos and the photos you pick",
-            Icons.Check to "Changes no files, and PC passwords stay on this device",
+            Icons.Check to "Changes no files, and saves PC passwords encrypted",
           ),
           // Somebody may not want to share their files, or the Google Cloud project may not be allowed to ask for them.
           other = if (now.problem != null) "Only the account" else "Not now", onOther = { if (now.problem != null) signIn(withFiles = false) else onDone() },

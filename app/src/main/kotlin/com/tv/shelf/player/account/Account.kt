@@ -125,6 +125,9 @@ class Account(private val context: Context, private val scope: CoroutineScope, p
           if (before != null) tables.forEach { it.leave() }
           saved.edit { putString(VIEWER, user.uid) }
         }
+        val googleId = user.providerData.firstOrNull { it.providerId == GoogleAuthProvider.PROVIDER_ID }?.uid
+        val lock = googleId?.let { PasswordLock(it, user.uid) }
+        tables.forEach { it.enter(lock) }
         coroutineScope {
           launch { showPicture(user.photoUrl) }
           sync.run(database.collection("users").document(user.uid))

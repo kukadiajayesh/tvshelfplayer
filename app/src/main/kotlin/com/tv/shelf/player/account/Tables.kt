@@ -8,6 +8,7 @@ import com.tv.shelf.player.data.PcConfig
 import com.tv.shelf.player.data.ProgressStore
 import com.tv.shelf.player.data.changes
 import com.tv.shelf.player.torrent.WatchLater
+import java.util.UUID
 import com.tv.shelf.player.ui.isTv
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +44,9 @@ abstract class Table(val name: String, protected val memory: SharedPreferences) 
 
   /** From now on nothing counts as removed, until both have agreed again. */
   fun forgetBase() = memory.edit { remove(name) }
+
+  /** A viewer is there. Comes before anything else. */
+  open fun enter(lock: PasswordLock?) {}
 
   /** Another viewer has signed in. What belongs to the one before must not end up in the new account. */
   open suspend fun leave() = forgetBase()
@@ -96,7 +100,7 @@ class SettingsTable(context: Context, memory: SharedPreferences) : Table("settin
   override fun isValid(id: String, fields: Fields) = choices[id]?.let { if (it.isText) fields["value"] is String else fields["value"] is Boolean } == true
 }
 
-/** The PCs, without their passwords. */
+/** The PCs, with their passwords encrypted. */
 class PcsTable(private val library: LibraryRepository, memory: SharedPreferences) : Table("pcs", memory) {
   private val mutableIds = MutableStateFlow(decodeEntries(memory.getString(IDS, null).orEmpty())["ids"].orEmpty().mapValues { it.value.toString() })
   /** What the PCs are called in the account, by their id on this device. */
@@ -107,19 +111,54 @@ class PcsTable(private val library: LibraryRepository, memory: SharedPreferences
     mutableIds.value = ids
   }
 
+  @Volatile private var lock: PasswordLock? = null
+  override fun enter(lock: PasswordLock?) {
+    this.lock = lock
+    if (memory.getBoolean(KNOWS_ALL, false)) return
+    // An older version of the app may have seen folders and passwords there, but never had them itself. That does not mean that the viewer removed them.
+    super.base = super.base.mapValues { (_, fields) -> fields - PASSWORD - FOLDERS }
+    memory.edit { putBoolean(KNOWS_ALL, true) }
+  }
+
   override val changes: Flow<Any?> = library.state.distinctUntilChangedBy { it.pcs }
+
+  /** A password that is missing here was lost, and not removed. So it counts as never known, and comes back from the account. */
+  override var base: Map<String, Fields>
+    get() {
+      val lost = library.state.value.pcs.filter { it.password.isEmpty() }.associateBy { ids.value[it.id] }
+      return super.base.mapValues { (id, fields) -> lost[id]?.let { pc -> sharedPassword(pc, fields, lock, isHeldBack = false).let { if (it == null) fields - PASSWORD else fields } } ?: fields }
+    }
+    set(value) { super.base = value }
 
   override fun read(there: Map<String, Fields>): Map<String, Fields> {
     val pcs = library.state.value.pcs
     keep(sharedIds(pcs, ids.value, there.mapNotNull { (id, fields) -> pcOf(fields)?.let { id to it } }.toMap()))
-    return pcs.associate { ids.value.getValue(it.id) to it.toFields() }
+    val before = base
+    return pcs.associate { pc ->
+      val id = ids.value.getValue(pc.id)
+      // Somebody has removed it, and a password alone must not count as a change that brings it back.
+      before[id]?.takeIf { id !in there && pcOf(it) == pcOf(pc.toFields()) }?.let { return@associate id to it }
+      val password = sharedPassword(pc, there[id], lock, isHeldBack(pc))
+      id to if (password == null) pc.toFields() else pc.toFields() + (PASSWORD to password)
+    }
+  }
+
+  private fun isHeldBack(pc: PcConfig) = memory.getStringSet(HELD_BACK, null).orEmpty().let { it.isNotEmpty() && markOf(pc, memory.getString(SALT, "").orEmpty()) in it }
+
+  /** The account wins, except with an old password where this device has one that works. */
+  override fun pick(here: Fields, there: Fields): Fields {
+    val mine = here[PASSWORD]
+    val pc = pcOf(here)
+    if (mine == null || pc == null || there[PASSWORD] == null || mine == there[PASSWORD] || pcOf(there)?.isSameAccount(pc) != true) return there
+    val own = library.state.value.pcs.firstOrNull { it.isSameAccount(pc) && it.password.isNotEmpty() && !isHeldBack(it) } ?: return there
+    return if (runCatching { library.pool(own.id).signIn() }.isSuccess) there + (PASSWORD to mine) else there
   }
 
   override suspend fun store(changes: Map<String, Fields?>, files: suspend (id: String) -> ByteArray?) {
     val here = library.state.value.pcs.associateBy { ids.value[it.id] }
     val removed = changes.filterValues { it == null }.keys.mapNotNull { here[it]?.id }.toSet()
-    val found = changes.mapNotNull { (id, fields) -> fields?.let(::pcOf)?.let { id to it } }
-    val changed = found.mapNotNull { (id, pc) -> here[id]?.let { pc.copy(id = it.id) } }
+    val found = changes.mapNotNull { (id, fields) -> fields?.let(::pcOf)?.let { pc -> id to pc.copy(password = (fields[PASSWORD] as? String)?.let { lock?.open(pc, it) }.orEmpty()) } }
+    val changed = found.mapNotNull { (id, pc) -> here[id]?.let { old -> pc.copy(id = old.id, folders = if (FOLDERS in changes[id].orEmpty()) pc.folders else old.folders) } }
     val new = found.filter { (id, _) -> id !in here }
     val newIds = library.adopt(new.map { it.second }, changed, removed)
     keep(ids.value - removed + newIds.zip(new.map { it.first }))
@@ -127,13 +166,21 @@ class PcsTable(private val library: LibraryRepository, memory: SharedPreferences
 
   override fun isValid(id: String, fields: Fields) = pcOf(fields) != null
 
-  /** The PCs themselves stay: this device knows their passwords, and would only have to ask for them again. */
+  /** The PCs themselves stay: this device knows their passwords, and would only have to ask for them again. The next account does not get those. */
   override suspend fun leave() {
     super.leave()
+    val salt = memory.getString(SALT, null) ?: UUID.randomUUID().toString()
+    val marks = library.state.value.pcs.filter { it.password.isNotEmpty() }.map { markOf(it, salt) }
+    memory.edit { putString(SALT, salt).putStringSet(HELD_BACK, memory.getStringSet(HELD_BACK, null).orEmpty() + marks) }
     keep(emptyMap())
   }
 
-  private companion object { const val IDS = "pc-ids" }
+  private companion object {
+    const val IDS = "pc-ids"
+    const val HELD_BACK = "pc-passwords-held-back"
+    const val SALT = "pc-passwords-salt"
+    const val KNOWS_ALL = "pcs-know-folders"
+  }
 }
 
 /** The torrents to watch later. A small torrent file goes along; a large one, and its entry, stays on the device. */

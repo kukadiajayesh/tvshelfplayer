@@ -134,7 +134,7 @@ With a Firebase project of your own, the app asks for a Google account when it s
 
 - the torrents to watch later, with their `.torrent` files up to 1 MB
 - where you stopped in each video, which includes the file names
-- your PCs: address, Windows user name, shares and name, **but never the password**. Enter it once on each device
+- your PCs: address, Windows user name and password, shares, name and video folders, so that a new device connects by itself. The password is encrypted, see below
 - the design, the kind of glass, the video player, the subtitles and sound you chose, and how files are sorted
 
 The free plan of Firebase is enough. You need to do this once:
@@ -158,7 +158,8 @@ Without `google-services.json` the app works as before, and nobody is asked to s
 The same sign-in also asks for Google Drive and Google Photos, so set those up first, as above. If Google refuses that, or you don't want it, choose **Only the account** the second time.
 
 - **The first time you sign in,** what is on the device and what is in the account are put together. Where both have chosen the same setting, the account wins, and for a video the newest place where you stopped.
-- **A removed PC** is removed on all your devices. One whose address or user changes asks for its password again on the others.
+- **A removed PC** is removed on all your devices. A change of its address, user or password reaches the others too.
+- **PC passwords** are encrypted with a key made from the id of your Google account. That keeps them from somebody who only sees the database. It does not from somebody who can sign in to your Google account, or who knows its id and has the data, as an owner of the Firebase project does. For more safety, give the app a Windows account of its own on the PC, which may only open the shared drives.
 - **Without internet** everything works as usual. Changes are sent the next time the app is open and online.
 - **Not now** is fine too: you find the account at the top of **Settings** later. Signed in, it shows your name there and your picture on Home, and you sign out there. What is on the device stays there after that.
 - **Another account** on the same device gets its own list and progress. Those of the account before leave the device, and are there again when it signs in. The PCs stay on the device, and are added to the new account too.

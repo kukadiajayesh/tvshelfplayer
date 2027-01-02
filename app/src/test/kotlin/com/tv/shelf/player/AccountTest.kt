@@ -1,9 +1,11 @@
 package com.tv.shelf.player
 
 import com.tv.shelf.player.account.Fields
+import com.tv.shelf.player.account.PasswordLock
 import com.tv.shelf.player.account.decodeEntries
 import com.tv.shelf.player.account.encodeEntries
 import com.tv.shelf.player.account.localVideo
+import com.tv.shelf.player.account.markOf
 import com.tv.shelf.player.account.merge
 import com.tv.shelf.player.account.pcOf
 import com.tv.shelf.player.account.pickProgress
@@ -11,6 +13,7 @@ import com.tv.shelf.player.account.pickTorrent
 import com.tv.shelf.player.account.progressId
 import com.tv.shelf.player.account.progressOf
 import com.tv.shelf.player.account.sharedIds
+import com.tv.shelf.player.account.sharedPassword
 import com.tv.shelf.player.account.sharedVideo
 import com.tv.shelf.player.account.toFields
 import com.tv.shelf.player.account.torrentOf
@@ -110,6 +113,59 @@ class AccountTest {
     assertEquals(pc.copy(password = "", id = ""), pcOf(pc.toFields()))
     assertNull(pcOf(pc.toFields() + ("host" to " ")))
     assertNull(pcOf(emptyMap()))
+    val chosen = pc.copy(folders = "D\\Movies|H")
+    assertEquals(chosen.copy(password = "", id = ""), pcOf(chosen.toFields()))
+  }
+
+  @Test fun locksThePasswordForTheAccount() {
+    val pc = PcConfig("192.168.1.20", "Me", "pä55 wörd", id = "pc2")
+    val lock = PasswordLock("109876543210987654321", "firebase-user")
+    val text = lock.close(pc)
+    assertFalse(text.contains("pä55"))
+    // On another device of the same viewer, where the PC has another number.
+    val there = PasswordLock("109876543210987654321", "firebase-user")
+    assertEquals("pä55 wörd", there.open(PcConfig("192.168.1.20", "me"), text))
+    assertEquals(text, there.close(pc.copy(id = "", name = "Study", shares = "D")))
+    assertNotEquals(text, lock.close(pc.copy(password = "pä55 wörd!")))
+    // For nobody else, no other PC, and not if somebody has changed it.
+    assertNull(PasswordLock("109876543210987654322", "firebase-user").open(pc, text))
+    assertNull(PasswordLock("109876543210987654321", "other-user").open(pc, text))
+    assertNull(lock.open(pc.copy(host = "192.168.1.66"), text))
+    assertNull(lock.open(pc, (if (text[20] == 'A') "B" else "A").let { text.replaceRange(20, 21, it) }))
+    listOf("", "abc", "!!!", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").forEach { assertNull(lock.open(pc, it)) }
+  }
+
+  @Test fun neitherLosesNorLeaksAPassword() {
+    val lock = PasswordLock("1", "a")
+    val pc = PcConfig("192.168.1.20", "me", "secret")
+    val lost = pc.copy(password = "")
+    val saved = pc.toFields() + ("password" to lock.close(pc))
+    fun shared(pc: PcConfig, there: Map<String, Any>?, lock: PasswordLock? = PasswordLock("1", "a"), isHeldBack: Boolean = false) = sharedPassword(pc, there, lock, isHeldBack)
+    assertEquals(saved["password"], shared(pc, null))
+    assertEquals(saved["password"], shared(pc, saved))
+    // A new one replaces it.
+    assertNotEquals(saved["password"], shared(pc.copy(password = "new"), saved))
+    // This device still has to take it over, and then it differs from what is there.
+    assertNull(shared(lost, saved))
+    // What it cannot read stays as it is.
+    assertEquals(saved["password"], shared(lost, saved, PasswordLock("2", "b")))
+    assertEquals(saved["password"], shared(pc, saved, lock = null))
+    // It belongs to the address and the user.
+    assertNull(shared(lost.copy(host = "192.168.1.66"), saved, PasswordLock("2", "b")))
+    // Typed for another viewer. What the account has stays.
+    assertNull(shared(pc, pc.toFields(), isHeldBack = true))
+    assertEquals(saved["password"], shared(pc.copy(password = "another"), saved, isHeldBack = true))
+    // Known again after a change of anything but the password.
+    val mark = markOf(pc, "salt")
+    assertEquals(mark, markOf(pc.copy(host = "192.168.1.20", username = "ME", shares = "D", folders = "D\\Movies"), "salt"))
+    listOf(markOf(pc.copy(password = "Secret"), "salt"), markOf(pc.copy(host = "192.168.1.66"), "salt"), markOf(pc, "other")).forEach { assertNotEquals(mark, it) }
+  }
+
+  @Test fun takesOverAPasswordFromTheAccount() {
+    val pc = PcConfig("192.168.1.20", "me", "old", id = "pc2")
+    assertEquals("new", pc.changedTo(PcConfig("192.168.1.20", "me", "new")).password)
+    assertEquals("new", pc.changedTo(PcConfig("192.168.1.66", "me", "new")).password)
+    assertEquals("old", pc.changedTo(PcConfig("192.168.1.20", "me")).password)
   }
 
   @Test fun asksForThePasswordOfAnotherAccount() {
