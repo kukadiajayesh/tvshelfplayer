@@ -1,8 +1,10 @@
 package com.tv.shelf.player.ui
 
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,11 +25,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
@@ -42,15 +50,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -66,6 +80,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,6 +89,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.Text
 import com.tv.shelf.player.app
 import com.tv.shelf.player.photos.Album
+import com.tv.shelf.player.photos.Drift
 import com.tv.shelf.player.photos.PICKED_SHARE
 import com.tv.shelf.player.photos.Photo
 import java.text.DateFormat
@@ -158,8 +175,10 @@ fun AlbumScreen(album: Album) {
   /** Where the viewer was last, in the grid or up close. */
   var last by rememberSaveable { mutableIntStateOf(0) }
   val layout = LocalLayout.current
-  val columns = if (layout.isNarrow) 3 else layout.columns + 1
-  val grid = rememberLazyGridState()
+  val columns = if (layout.isNarrow) 2 else layout.columns
+  val gap = if (layout.isNarrow) 8.dp else 16.dp
+  val loader = LocalContext.current.app.gallery.loader
+  val grid = rememberLazyStaggeredGridState()
   // Photos may have gone since.
   last = last.coerceIn(0, album.photos.lastIndex)
   val open = shown
@@ -178,21 +197,24 @@ fun AlbumScreen(album: Album) {
   }
   AmbientBackground()
   Box(Modifier.fillMaxSize()) {
-    LazyVerticalGrid(
-      GridCells.Fixed(columns), Modifier.fillMaxSize(), grid,
+    LazyVerticalStaggeredGrid(
+      StaggeredGridCells.Fixed(columns), Modifier.fillMaxSize(), grid,
       contentPadding = PaddingValues(start = EdgeH, end = EdgeH, top = EdgeTop + if (layout.isNarrow) 64.dp else 0.dp, bottom = EdgeBottom),
-      horizontalArrangement = Arrangement.spacedBy(if (layout.isNarrow) 8.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(if (layout.isNarrow) 8.dp else 16.dp),
+      horizontalArrangement = Arrangement.spacedBy(gap), verticalItemSpacing = gap,
     ) {
-      item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
+      item(key = "title", span = StaggeredGridItemSpan.FullLine) {
         Column(Modifier.padding(bottom = 8.dp)) {
           Text(album.name, style = Type.fitting(album.name, Type.Page), maxLines = 2, overflow = TextOverflow.Ellipsis)
           Text(if (album.share == PICKED_SHARE) photoCount(album.photos.size) else breakable("${photoCount(album.photos.size)}, in ${album.place}"), Modifier.padding(top = 4.dp), style = Type.Note, color = Quiet)
         }
       }
       itemsIndexed(album.photos, key = { _, it -> it.id }) { index, photo ->
+        val picture = rememberPhoto(photo)
+        // As the photo is, but nothing longer than a screen or flatter than a line of text. Until it is there nobody knows.
+        val shape = picture?.let { it.width.toFloat() / it.height } ?: loader.shape(photo) ?: (4f / 3)
         PictureCard(
-          photo.name, "photo ${index + 1} of ${album.photos.size}", rememberPhoto(photo), { last = index; shown = index },
-          if (index == last) Modifier.focusRequester(focus) else Modifier, aspect = if (layout.isNarrow) 1f else 4f / 3, hasText = false,
+          photo.name, "photo ${index + 1} of ${album.photos.size}", picture, { last = index; shown = index },
+          if (index == last) Modifier.focusRequester(focus) else Modifier, aspect = shape.coerceIn(0.56f, 2.4f), hasText = false,
         )
       }
     }
@@ -203,6 +225,19 @@ fun AlbumScreen(album: Album) {
 
 private const val SLIDE_MS = 5_000L
 private const val INFO_MS = 3_500L
+/** What shows how long it is until the next photo. */
+private val RING = 28.dp
+
+/** How much of its time the photo on [page] has had, from 0 to 1. Only read while drawing. */
+private class SlideClock {
+  private var page by mutableIntStateOf(-1)
+  private var elapsed by mutableFloatStateOf(0f)
+  fun of(page: Int) = if (page == this.page) elapsed else 0f
+  fun set(page: Int, elapsed: Float) {
+    this.page = page
+    this.elapsed = elapsed
+  }
+}
 
 /**
  * One photo over the whole screen. Left and right go to the others, OK starts and stops a slideshow, and up and down show
@@ -219,6 +254,7 @@ internal fun PhotoViewer(album: Album, start: Int, onShown: (Int) -> Unit, onClo
   var hasInfo by remember { mutableStateOf(true) }
   var zoom by remember { mutableFloatStateOf(1f) }
   var pan by remember { mutableStateOf(Offset.Zero) }
+  val clock = remember { SlideClock() }
   val focus = remember { FocusRequester() }
   LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
   LaunchedEffect(pager.currentPage) {
@@ -235,14 +271,21 @@ internal fun PhotoViewer(album: Album, start: Int, onShown: (Int) -> Unit, onClo
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   // The time starts again with every photo, also when the viewer has gone on.
   if (isPlaying && album.photos.size > 1) LaunchedEffect(pager.settledPage, zoom > 1f) {
+    val page = pager.settledPage
+    clock.set(page, 0f)
     if (zoom > 1f) return@LaunchedEffect
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
       // Again if the viewer stopped it halfway: then the photo is still the same.
       while (true) {
-        delay(SLIDE_MS)
-        val next = (pager.settledPage + 1) % album.photos.size
+        // Not an animation: that would take no time at all for somebody who has switched those off.
+        val begin = withFrameMillis { it }
+        do {
+          val elapsed = (withFrameMillis { it } - begin).toFloat() / SLIDE_MS
+          clock.set(page, elapsed.coerceAtMost(1f))
+        } while (elapsed < 1f)
+        val next = (page + 1) % album.photos.size
         // Back to the first one without running past all the others.
-        scope.launch { if (next == 0) pager.scrollToPage(0) else pager.animateScrollToPage(next, animationSpec = tween(700)) }
+        scope.launch { if (next == 0) pager.scrollToPage(0) else pager.animateScrollToPage(next, animationSpec = tween(700)) }.join()
       }
     }
   }
@@ -280,8 +323,11 @@ internal fun PhotoViewer(album: Album, start: Int, onShown: (Int) -> Unit, onClo
   ) {
     HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1, userScrollEnabled = zoom == 1f, key = { album.photos[it].id }) { page ->
       val isCurrent = page == pager.currentPage
+      // Slowly out of its place and back into it, when the slideshow starts and stops.
+      val drifting = animateFloatAsState(if (isPlaying && album.photos.size > 1 && zoom == 1f && ValueAnimator.areAnimatorsEnabled()) 1f else 0f, tween(900), label = "drift")
       Box(
-        Modifier.fillMaxSize()
+        // What moves must not reach over the edge onto the next photo.
+        Modifier.fillMaxSize().clipToBounds()
           .pointerInput(Unit) {
             detectTapGestures(
               onTap = { if (hasInfo) hasInfo = false else asked++ },
@@ -321,14 +367,28 @@ internal fun PhotoViewer(album: Album, start: Int, onShown: (Int) -> Unit, onClo
             translationY = pan.y
           },
         contentAlignment = Alignment.Center,
-      ) { LargePhoto(album.photos[page]) }
+      ) { LargePhoto(album.photos[page], { clock.of(page) }, { drifting.value }) }
     }
+    // Above the words, which come and go.
+    if (isPlaying && album.photos.size > 1) Box(
+      Modifier.align(Alignment.BottomEnd).padding(end = layout.edgeRight, bottom = EdgeBottom).size(RING).zIndex(1f).drawBehind {
+        // Can also be seen on snow.
+        drawCircle(Color.Black.copy(alpha = 0.35f))
+        val line = Stroke(3.dp.toPx(), cap = StrokeCap.Round)
+        val inset = 5.dp.toPx()
+        val room = Size(size.width - 2 * inset, size.height - 2 * inset)
+        drawArc(Color.White.copy(alpha = 0.35f), 0f, 360f, useCenter = false, Offset(inset, inset), room, style = line)
+        drawArc(Color.White, -90f, 360f * clock.of(pager.settledPage), useCenter = false, Offset(inset, inset), room, style = line)
+      },
+    )
     AnimatedVisibility(hasInfo, enter = fadeIn(tween(200)), exit = fadeOut(tween(300))) { Info(album, pager.currentPage, isPlaying, ::play, onClose) }
   }
 }
 
+/** [time] and [drifting], both from 0 to 1, are for the slideshow: how far along its way the photo is, and how much it is on the way at all. */
 @Composable
-private fun BoxScope.LargePhoto(photo: Photo) {
+private fun BoxScope.LargePhoto(photo: Photo, time: () -> Float, drifting: () -> Float) {
+  val drift = remember(photo) { Drift() }
   val loader = LocalContext.current.app.gallery.loader
   val screen = LocalView.current.resources.displayMetrics
   var hasFailed by remember(photo) { mutableStateOf(false) }
@@ -339,7 +399,20 @@ private fun BoxScope.LargePhoto(photo: Photo) {
     hasFailed = value == null
   }
   val picture = large ?: small
-  if (picture != null) Image(remember(picture) { picture.asImageBitmap() }, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+  if (picture != null) Image(
+    remember(picture) { picture.asImageBitmap() }, null,
+    Modifier.fillMaxSize().graphicsLayer {
+      val much = drifting()
+      if (much == 0f || size.minDimension <= 0f) return@graphicsLayer
+      val fit = minOf(size.width / picture.width, size.height / picture.height)
+      val place = drift.at(time(), picture.width * fit, picture.height * fit, size.width, size.height)
+      scaleX = lerp(1f, place.scale, much)
+      scaleY = scaleX
+      translationX = place.x * much
+      translationY = place.y * much
+    },
+    contentScale = ContentScale.Fit,
+  )
   else if (hasFailed) Text("${photo.name} can't be shown.", Modifier.padding(horizontal = EdgeH), style = Type.Body, color = Color.White)
   else Waiting()
 }
@@ -357,7 +430,7 @@ private fun Info(album: Album, index: Int, isPlaying: Boolean, onPlay: () -> Uni
           val date = if (photo.modifiedMillis > 0) DateFormat.getDateInstance(DateFormat.LONG).format(Date(photo.modifiedMillis)) else null
           Text(listOfNotNull("${index + 1} of ${album.photos.size}", date).joinToString(" · "), Modifier.padding(top = 3.dp), style = Type.Note, color = Color.White.copy(alpha = 0.84f))
         }
-        if (layout.isTv) Text(if (album.photos.size < 2) "" else if (isPlaying) "OK stops the slideshow" else "OK starts a slideshow", style = Type.Note, color = Color.White.copy(alpha = 0.84f))
+        if (layout.isTv) Text(if (album.photos.size < 2) "" else if (isPlaying) "OK stops the slideshow" else "OK starts a slideshow", Modifier.padding(end = if (isPlaying) RING else 0.dp), style = Type.Note, color = Color.White.copy(alpha = 0.84f))
       }
     }
     // With a remote there is nothing to select here.

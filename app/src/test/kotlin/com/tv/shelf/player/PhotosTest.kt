@@ -1,14 +1,19 @@
 package com.tv.shelf.player
 
 import com.tv.shelf.player.photos.Album
+import com.tv.shelf.player.photos.Drift
 import com.tv.shelf.player.photos.PhotoScanner
 import com.tv.shelf.player.photos.fitted
 import com.tv.shelf.player.smb.RemoteEntry
 import com.tv.shelf.player.smb.RemoteFiles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.random.Random
 
 class PhotosTest {
   /** Folders end with a backslash. The number of a file is its time. */
@@ -44,6 +49,24 @@ class PhotosTest {
     assertFalse(PhotoScanner.isPhoto("button.png", 2_000))
     assertFalse(PhotoScanner.isPhoto("clip.mp4", 3_000_000))
     assertFalse(PhotoScanner.isPhoto("jpg", 3_000_000))
+  }
+
+  @Test fun movesPhotosWithoutLeavingGaps() {
+    // As they fit into the room: two usual photos, one taken upright, a panorama, and one of exactly the same shape.
+    val shapes = listOf(1440f to 1080f, 1620f to 1080f, 810f to 1080f, 1920f to 400f, 1920f to 1080f)
+    for (seed in 0 until 200) for ((width, height) in shapes) {
+      val drift = Drift(Random(seed))
+      val places = (0..20).map { drift.at(it / 20f, width, height, 1920f, 1080f) }
+      for (place in places) {
+        // On each side there is either photo up to the edge, or the photo is in the middle of it.
+        fun isFine(size: Float, room: Float, moved: Float) = if (size * place.scale >= room) abs(moved) <= (size * place.scale - room) / 2 + 0.01f else moved == 0f
+        assertTrue("$seed $width $place", isFine(width, 1920f, place.x) && isFine(height, 1080f, place.y))
+      }
+      // It does move, but slowly.
+      assertNotEquals(places.first(), places.last())
+      assertTrue(hypot(places.last().x - places.first().x, places.last().y - places.first().y) <= 0.11f * 1080)
+    }
+    assertNotEquals(Drift(Random(1)).at(0f, 1440f, 1080f, 1920f, 1080f), Drift(Random(2)).at(0f, 1440f, 1080f, 1920f, 1080f))
   }
 
   @Test fun fitsPhotosIntoTheScreen() {

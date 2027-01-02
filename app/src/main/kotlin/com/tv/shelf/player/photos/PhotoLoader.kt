@@ -33,13 +33,23 @@ class PhotoLoader(private val folder: File, private val read: suspend (Photo) ->
 
   fun cached(photo: Photo): Bitmap? = memory[key(photo)]
 
+  private val shapes = ConcurrentHashMap<String, Float>()
+  /** The width of a photo for a height of 1, or null if it was never loaded. Known for longer than the picture itself. */
+  fun shape(photo: Photo): Float? = shapes[photo.id]
+  private fun remember(photo: Photo, picture: Bitmap) { shapes[photo.id] = picture.width.toFloat() / picture.height }
+
   /** For a card. Null if it could not be read. */
   suspend fun load(photo: Photo): Bitmap? = withContext(Dispatchers.IO) {
     val key = key(photo)
     memory[key]?.let { return@withContext it }
     val file = folder.resolve("$key.jpg")
-    BitmapFactory.decodeFile(file.path)?.let { return@withContext it.also { memory.put(key, it) } }
+    BitmapFactory.decodeFile(file.path)?.let {
+      remember(photo, it)
+      memory.put(key, it)
+      return@withContext it
+    }
     gates.getOrPut(PcShare.pcId(photo.share)) { Semaphore(3) }.withPermit { fetch(photo, SMALL, SMALL) }?.also {
+      remember(photo, it)
       memory.put(key, it)
       save(it, file)
     }
