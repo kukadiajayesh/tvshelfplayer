@@ -32,7 +32,8 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 - The buttons for subtitles, picture size and decoder go on to the next choice with each press. Hold one to see all of them.
 - Picture size: fit, crop, or zoom up to 300%. On a phone you can pinch.
 - Decoder: **HW** is the device's chip. **HW+** too, but FFmpeg opens the file. **SW** is FFmpeg in the app. **Automatic** takes HW, and FFmpeg for what the device can't open or decode, such as H.264 with 10 bits. The button shows what is in use.
-- Announces the next episode and counts down to it.
+- Announces the next episode and counts down to it, already at the credits if the app knows where they begin.
+- Skips the recap and the intro of an episode after six seconds, unless you press Back or touch the screen. That needs chapters in the MKV file with names such as "Recap", "Intro" and "Credits". Without them the app learns: press **Next** at the credits once, and it goes on by itself there from then on. After you have skipped the intro of a show twice, it offers a button for it.
 - Chooses Hindi sound if there is any, until you pick another language although there is.
 - **Next** and **Previous** in the player go to the next episode, or from a film to the next one in the list of movies, each where you stopped.
 

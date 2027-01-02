@@ -144,7 +144,10 @@ private const val HIDE_AFTER_MS = 4_000L
 private val BUTTON_SIZE = 52.dp
 
 /** The video that plays after this one, while the viewer can still decide against it. */
-class Upcoming(val kind: String, val name: String, val about: String, val video: Video, val backdrop: String?, val seconds: Int, val onPlay: () -> Unit, val onStop: () -> Unit)
+class Upcoming(val kind: String, val name: String, val about: String, val video: Video, val backdrop: String?, val seconds: Int, val onPlay: () -> Unit, val onStop: () -> Unit, stop: String) {
+  /** What [onStop] does, for its button. */
+  var stop by mutableStateOf(stop)
+}
 
 /** What there is on the screen besides the film. */
 class OverFilm {
@@ -157,6 +160,10 @@ class OverFilm {
   var secondsLeft by mutableIntStateOf(0)
   /** Where the viewer is skipping to, until the player goes there. */
   var skippingTo by mutableStateOf<Long?>(null)
+  /** What the viewer can skip now. */
+  var offer by mutableStateOf<SkipOffer?>(null)
+  /** Where on the screen the button for it is. */
+  var offerPlace = Rect.Zero
   /** For a moment after each skip, while the controls are closed. */
   var skip by mutableStateOf<Skip?>(null)
   val size = FilmSize()
@@ -186,6 +193,9 @@ class OverFilm {
 /** Where a skip without the controls has led to, in a video of that length. */
 class Skip(val position: Long, val duration: Long)
 
+/** A part that is skipped after [waitMs], or only if the viewer wants to when that is null. */
+class SkipOffer(val name: String, val part: Part, val waitMs: Long?)
+
 /** The picture of what comes next, behind the film that is stepping aside. */
 @Composable
 fun BehindFilm(state: OverFilm) {
@@ -208,7 +218,7 @@ fun BehindFilm(state: OverFilm) {
  * [still] takes a small picture of the film as it is now, if that is possible.
  */
 @Composable
-fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -> Unit, onStep: (direction: Int) -> Unit, onDecoding: (Decoding) -> Unit, onNextDecoding: () -> Unit, onSay: (String) -> Unit, onAside: (Float) -> Unit, onSubtitles: (lift: Float, controlsTop: Float) -> Unit, onZoom: (Float) -> Unit, still: suspend () -> FilmShot?) {
+fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -> Unit, onStep: (direction: Int) -> Unit, onDecoding: (Decoding) -> Unit, onNextDecoding: () -> Unit, onSay: (String) -> Unit, onSkipPart: () -> Unit, onAside: (Float) -> Unit, onSubtitles: (lift: Float, controlsTop: Float) -> Unit, onZoom: (Float) -> Unit, still: suspend () -> FilmShot?) {
   val aside = animateFloatAsState(if (state.next != null) 1f else 0f, settling(), label = "aside").value
   SideEffect { onAside(aside) }
   // In the corner all of it should be seen.
@@ -238,6 +248,12 @@ fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -
       )
       AnimatedVisibility(state.isOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(220))) { Controls(state, player, onSkip, onStep, onDecoding, onNextDecoding, onSay) }
       AnimatedVisibility(state.skip != null && !state.isOpen, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(120)), exit = fadeOut(tween(220))) { SkipBar(state) }
+      AnimatedVisibility(state.offer != null && !state.isOpen && state.skip == null, Modifier.align(Alignment.BottomEnd).padding(end = EdgeH, bottom = EdgeBottom + 30.dp), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
+        val last = remember { arrayOfNulls<SkipOffer>(1) }
+        val offer = state.offer ?: last[0]
+        last[0] = offer
+        if (offer != null) SkipButton(offer, onSkipPart, Modifier.onGloballyPositioned { state.offerPlace = it.boundsInRoot() })
+      }
     }
     AnimatedVisibility(state.next != null, enter = fadeIn(tween(300)), exit = fadeOut(tween(120))) {
       // The last one is still there while it fades out.
@@ -298,6 +314,19 @@ private fun BoxScope.Message(text: String?, isBelowButtons: Boolean) {
       style = Type.Button, textAlign = TextAlign.Center,
     )
   }
+}
+
+/** Fills up until the part is skipped. OK on a remote control does it at once, and Back or a tap elsewhere keeps the part, see the activity. */
+@Composable
+private fun SkipButton(offer: SkipOffer, onSkip: () -> Unit, modifier: Modifier) {
+  val done = remember(offer) { Animatable(if (offer.waitMs == null) 1f else 0f) }
+  LaunchedEffect(offer) { if (offer.waitMs != null) done.animateTo(1f, tween(offer.waitMs.toInt(), easing = LinearEasing)) }
+  Box(
+    modifier.height(52.dp).clip(CircleShape).background(Lit.copy(alpha = 0.55f)).drawBehind { drawRect(Lit, size = Size(size.width * done.value, size.height)) }
+      .pointerInput(offer) { detectTapGestures { onSkip() } }
+      .semantics { role = Role.Button; onClick { onSkip(); true } }.padding(horizontal = 28.dp),
+    contentAlignment = Alignment.Center,
+  ) { Text(offer.name, style = Type.Row, color = OnLit) }
 }
 
 /** How far along the film is, for somebody who skips without opening the controls. */
@@ -590,7 +619,7 @@ private fun NextUp(next: Upcoming, secondsLeft: Int) {
             Text("Play now", style = Type.Row)
           }
         }
-        PillButton("Stop here", next.onStop, height = 56.dp)
+        PillButton(next.stop, next.onStop, height = 56.dp)
       }
     }
   }

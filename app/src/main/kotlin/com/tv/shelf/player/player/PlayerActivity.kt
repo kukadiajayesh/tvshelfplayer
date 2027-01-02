@@ -96,6 +96,21 @@ class PlayerActivity : ComponentActivity() {
   /** Runs while the next video is announced. */
   private var countdown: Job? = null
   private var nextIndex = 0
+  /** The video still plays its credits meanwhile. */
+  private var isInCredits = false
+  /** The video whose next one was announced during the credits. Once is enough. */
+  private var announcedFor = ""
+  private val partMemory by lazy { PartMemory(getSharedPreferences("parts", MODE_PRIVATE)) }
+  /** Where the viewer began to skip, until they have been watching again for a while. */
+  private var skippedFrom: Long? = null
+  private var learnTimer: Job? = null
+  /** The button went down to skip the intro, and is not up again yet. */
+  private var isOkForPart = false
+  /** The same for a finger that wants to see it. */
+  private var isTapForPart = false
+  private var offeredAt = 0L
+  /** Parts of this video the viewer has skipped or wants to see. They are not offered again. */
+  private val settled = mutableSetOf<Part>()
   private val tracks by lazy { TrackMemory(getSharedPreferences("tracks", MODE_PRIVATE)) }
   private var player: ExoPlayer? = null
   private var session: MediaSession? = null
@@ -156,6 +171,7 @@ class PlayerActivity : ComponentActivity() {
       hide(WindowInsetsCompat.Type.systemBars())
     }
     onBackPressedDispatcher.addCallback(this) {
+      if (over.offer != null) return@addCallback settlePart()
       // With a finger the controls go away by a tap, and going back means just that.
       if (isTv && over.isOpen && !hasError && !over.isSound) over.close() else finish()
     }
@@ -245,8 +261,71 @@ class PlayerActivity : ComponentActivity() {
     }
     watcher = lifecycleScope.launch {
       if (queue.first().isTorrent) launch { tellSpeed(player) }
+      launch { watchParts(player) }
       watch(player, renderers)
     }
+  }
+
+  /** The show that is playing, and what is known of its episode. Null for anything else, where nobody knows what to skip. */
+  private fun partsOf(player: ExoPlayer): Pair<String, Parts>? {
+    val show = queue.firstOrNull { it.id == currentId }?.let(all::showOf)?.key ?: return null
+    val duration = player.duration.takeIf { it != C.TIME_UNSET } ?: return null
+    val chapters = player.currentTracks.groups.asSequence().flatMap { group -> (0 until group.length).asSequence().mapNotNull { group.getTrackFormat(it).metadata } }
+      .map { metadata -> (0 until metadata.length()).map(metadata::get).filterIsInstance<Chapter>() }.firstOrNull { it.isNotEmpty() }.orEmpty()
+    // Without an end of its own, a chapter goes on until the next one.
+    val starts = chapters.map { it.startTimeMs }.sorted()
+    val named = chapters.mapNotNull { chapter ->
+      val end = chapter.endTimeMs.takeIf { it > chapter.startTimeMs } ?: starts.firstOrNull { it > chapter.startTimeMs } ?: duration
+      chapter.title?.value?.let { it to Part(chapter.startTimeMs, end) }
+    }
+    val told = Parts.of(named, duration)
+    val learned = partMemory.of(show, duration)
+    isIntroKnown = told.intro != null
+    // To find out on a TV why nothing is skipped: adb shell setprop log.tag.ShelfParts DEBUG
+    if (Log.isLoggable("ShelfParts", Log.DEBUG)) Log.d("ShelfParts", "${chapters.size} chapters $named, learned $learned")
+    return show to Parts(told.intro ?: learned.intro, told.creditsAt ?: learned.creditsAt.takeIf { told.credits == null }, told.recap, told.credits)
+  }
+
+  /** The file says where the intro is. Otherwise it is where the viewer skipped it in other episodes, which is only about right. */
+  private var isIntroKnown = false
+
+  /** Skips the recap and the intro unless the viewer wants to see them, and announces the next episode when the credits begin. */
+  private suspend fun watchParts(player: ExoPlayer) {
+    while (true) {
+      delay(500)
+      val parts = if (player.isPlaying && !hasError && countdown == null && over.skippingTo == null) partsOf(player)?.second else null
+      val position = player.currentPosition
+      offer(if (over.isOpen) null else parts, position)
+      val creditsAt = parts?.creditsAt ?: continue
+      if (position < creditsAt || announcedFor == currentId || over.isOpen || isAmongFilms || !player.hasNextMediaItem()) continue
+      announcedFor = currentId
+      countDownToNext(player, isInCredits = true)
+    }
+  }
+
+  private fun offer(parts: Parts?, position: Long) {
+    fun Part.isNow(untilMs: Long = endMs - 3_000) = this !in settled && position in startMs until minOf(untilMs, endMs - 3_000)
+    val recap = parts?.recap?.takeIf { it.isNow() }
+    val intro = parts?.intro?.takeIf { it.isNow(if (isIntroKnown) it.endMs else it.startMs + INTRO_OFFERED_MS) }
+    val part = recap ?: intro ?: parts?.credits?.takeIf { it.isNow() }
+    val now = SystemClock.elapsedRealtime()
+    if (part == null) over.offer = null
+    else if (over.offer?.part != part) {
+      offeredAt = now
+      over.offer = if (part == recap) SkipOffer("Skip recap", part, SKIP_PART_MS) else if (part == intro) SkipOffer("Skip intro", part, SKIP_PART_MS.takeIf { isIntroKnown }) else SkipOffer("Skip credits", part, SKIP_PART_MS)
+    } else if (over.offer?.waitMs?.let { now - offeredAt >= it } == true) skipPart()
+  }
+
+  private fun skipPart() {
+    val part = over.offer?.part ?: return
+    settlePart()
+    player?.seekTo(part.endMs)
+  }
+
+  /** From now on it plays like the rest of the video. */
+  private fun settlePart() {
+    over.offer?.let { settled += it.part }
+    over.offer = null
   }
 
   /** Says how the download is going whenever the video has to wait for it. */
@@ -430,9 +509,11 @@ class PlayerActivity : ComponentActivity() {
       val isNew = id != currentId
       currentId = id
       if (isNew) {
+        settled.clear()
         decodingTimer?.cancel()
         over.nextDecoding = null
         askedDecoding = Decoding.Automatic
+        over.offer = null
       }
       // Chosen for one video only.
       if (isNew) {
@@ -459,10 +540,16 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-      if (playWhenReady) cancelCountdown()
+      // The credits still play. Whoever pauses them wants to stay.
+      if (playWhenReady || isInCredits && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) cancelCountdown()
       if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM || !player.hasNextMediaItem()) return
       player.currentMediaItem?.let { markWatched(it, player.duration) }
-      if (isAmongFilms) finish() else countDownToNext(player)
+      // The credits were shorter than the countdown, which goes on.
+      if (countdown != null) {
+        isInCredits = false
+        over.next?.stop = STOP_HERE
+      }
+      else if (isAmongFilms) finish() else countDownToNext(player)
     }
 
     /** The video whose tracks were chosen already. After that they are the viewer's. */
@@ -506,6 +593,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onPlayerError(error: PlaybackException) {
+      // The viewer is on the way to the next one already.
+      if (countdown != null) return
       if (error is ExoPlaybackException && renderers?.leaveSoundToFfmpeg(error) == true) {
         Log.w("PlayerActivity", "The device can't play the sound ${Format.toLogString(error.rendererFormat)}")
         return prepareAnew(player)
@@ -542,8 +631,10 @@ class PlayerActivity : ComponentActivity() {
     if (countdown?.isActive == true) {
       // Everything else belongs to the two buttons.
       when (event.keyCode) {
-        KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> return true.also { if (!isDown) leave() }
-        KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_NEXT -> return true.also { if (!isDown) playNext(player) }
+        KeyEvent.KEYCODE_BACK -> return true.also { if (!isDown) { if (isInCredits) watchCredits() else leave() } }
+        KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> return true.also { if (!isDown) { if (isInCredits) player.pause() else leave() } }
+        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> return true.also { if (!isDown) { if (isInCredits) player.pause() else playNext(player) } }
+        KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_NEXT -> return true.also { if (!isDown) playNext(player) }
       }
       return super.dispatchKeyEvent(event)
     }
@@ -556,9 +647,16 @@ class PlayerActivity : ComponentActivity() {
       if (isDown) onMediaKey(player, event)
       return true
     }
+    if (isOk && isDown && event.repeatCount == 0) isOkForPart = false
+    if (isOk && isOkForPart) return true.also { if (!isDown) isOkForPart = false }
     if (over.isOpen) {
       if (isDown) over.stay()
       return super.dispatchKeyEvent(event)
+    }
+    if (isOk && isDown && event.repeatCount == 0 && over.offer != null) {
+      isOkForPart = true
+      skipPart()
+      return true
     }
     when (event.keyCode) {
       KeyEvent.KEYCODE_DPAD_LEFT -> if (isDown) skip(player, -1, event.repeatCount)
@@ -600,6 +698,10 @@ class PlayerActivity : ComponentActivity() {
 
   /** Goes to the next video or the one before, to where the viewer stopped in it. Before the first one is its own start. */
   private fun step(player: ExoPlayer, direction: Int) {
+    if (direction > 0 && player.duration != C.TIME_UNSET) {
+      val left = player.duration - player.currentPosition
+      if (Parts.looksLikeCredits(left, player.duration)) queue.firstOrNull { it.id == currentId }?.let(all::showOf)?.let { partMemory.skippedCredits(it.key, left) }
+    }
     val index = player.currentMediaItemIndex + direction
     val startsOver = direction < 0 && (index < 0 || SystemClock.elapsedRealtime() < startsOverUntil)
     startsOverUntil = 0
@@ -689,6 +791,11 @@ class PlayerActivity : ComponentActivity() {
       if (event.actionMasked == MotionEvent.ACTION_UP) tryAgain(player)
       return true
     }
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      isTapForPart = over.offer != null && !over.offerPlace.contains(Offset(event.x, event.y))
+      if (isTapForPart) settlePart()
+    }
+    if (isTapForPart) return true
     if (pinched(event)) return true
     taps.onTouchEvent(event)
     if (over.isOpen) over.stay()
@@ -700,7 +807,8 @@ class PlayerActivity : ComponentActivity() {
     return super.dispatchTouchEvent(event)
   }
 
-  private fun countDownToNext(player: ExoPlayer) {
+  private fun countDownToNext(player: ExoPlayer, isInCredits: Boolean = false) {
+    this.isInCredits = isInCredits
     forgetSkip()
     nextIndex = player.nextMediaItemIndex
     val next = queue.getOrNull(nextIndex) ?: return
@@ -711,7 +819,7 @@ class PlayerActivity : ComponentActivity() {
     over.secondsLeft = NEXT_SECONDS
     over.next = Upcoming(
       if (next.isEpisode) "Next episode" else "Next video", name, about, next, movies[all.showOf(next)?.infoKey ?: next.infoKey]?.backdrop, NEXT_SECONDS,
-      onPlay = { playNext(player) }, onStop = ::leave,
+      onPlay = { playNext(player) }, onStop = { if (this.isInCredits) watchCredits() else leave() }, if (isInCredits) "Watch the credits" else STOP_HERE,
     )
     countdown = lifecycleScope.launch {
       for (seconds in NEXT_SECONDS downTo 1) {
@@ -739,9 +847,19 @@ class PlayerActivity : ComponentActivity() {
   private fun playNext(player: ExoPlayer) {
     // Only once, and to the one that was announced, wherever the player is by now.
     if (countdown == null) return
+    // What is left of it are only the credits.
+    if (isInCredits) player.duration.takeIf { it != C.TIME_UNSET }?.let { app.progress.save(currentId, it, it) }
     cancelCountdown()
+    if (player.playbackState == Player.STATE_IDLE) player.prepare()
     player.seekToDefaultPosition(nextIndex)
     player.play()
+  }
+
+  /** Stays with this episode. If the app only guessed where the credits begin, it was wrong. */
+  private fun watchCredits() {
+    cancelCountdown()
+    player?.run { if (playbackState == Player.STATE_IDLE) prepare() }
+    queue.firstOrNull { it.id == currentId }?.let(all::showOf)?.let { partMemory.forgetCredits(it.key) }
   }
 
   private fun cancelCountdown() {
@@ -757,6 +875,7 @@ class PlayerActivity : ComponentActivity() {
     // Holding the button covers a whole film without taking minutes.
     val step = if (repeatCount > 10) SEEK_MS * 3 else SEEK_MS
     val target = ((over.skippingTo ?: player.currentPosition) + direction * step).coerceIn(0, (duration - 1_000).coerceAtLeast(0))
+    learnFrom(player.currentPosition, target, duration)
     // One skip happens at once. Of several in a row only the last does: starting the sound anew for each of them
     // is more than the Dolby driver of some TVs can take.
     val now = SystemClock.elapsedRealtime()
@@ -778,6 +897,20 @@ class PlayerActivity : ComponentActivity() {
     skipBarTimer = lifecycleScope.launch {
       delay(SKIP_SHOWN_MS)
       over.skip = null
+    }
+  }
+
+  /** Somebody who skips a minute or two near the beginning of an episode may have skipped the intro. */
+  private fun learnFrom(position: Long, target: Long, duration: Long) {
+    val show = queue.firstOrNull { it.id == currentId }?.let(all::showOf)?.key ?: return
+    val from = skippedFrom ?: position.also { skippedFrom = it }
+    val id = currentId
+    learnTimer?.cancel()
+    learnTimer = lifecycleScope.launch {
+      delay(LEARN_AFTER_MS)
+      skippedFrom = null
+      val part = Part(from, target)
+      if (id == currentId && Parts.looksLikeIntro(part, duration)) partMemory.skippedIntro(show, part)
     }
   }
 
@@ -841,7 +974,7 @@ class PlayerActivity : ComponentActivity() {
       val full = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
       addView(layer { BehindFilm(over) }, full)
       addView(playerView, full)
-      addView(layer { OverFilmScreen(over, onSkip = { direction, repeatCount -> player?.let { skip(it, direction, repeatCount) } }, onStep = { direction -> player?.let { step(it, direction) } }, onDecoding = ::decodeWith, onNextDecoding = ::decodeWithNext, onSay = { showMessage(it, 1_500) }, onAside = ::moveAside, onSubtitles = ::liftSubtitles, onZoom = ::zoomFilm, still = ::filmShot) }, full)
+      addView(layer { OverFilmScreen(over, onSkip = { direction, repeatCount -> player?.let { skip(it, direction, repeatCount) } }, onStep = { direction -> player?.let { step(it, direction) } }, onDecoding = ::decodeWith, onNextDecoding = ::decodeWithNext, onSay = { showMessage(it, 1_500) }, onSkipPart = ::skipPart, onAside = ::moveAside, onSubtitles = ::liftSubtitles, onZoom = ::zoomFilm, still = ::filmShot) }, full)
     }
     setContentView(root)
   }
@@ -899,6 +1032,12 @@ class PlayerActivity : ComponentActivity() {
     private const val SKIPS_APART_MS = 1_000L
     private const val SKIP_WAIT_MS = 350L
     private const val SKIP_SHOWN_MS = 1_500L
+    private const val STOP_HERE = "Stop here"
+    /** After that OK pauses again. */
+    private const val INTRO_OFFERED_MS = 15_000L
+    /** Long enough to say no. */
+    private const val SKIP_PART_MS = 6_000L
+    private const val LEARN_AFTER_MS = 5_000L
     private const val RESUME_MESSAGE_MS = 5_000L
     private const val NEXT_SECONDS = 10
     /** The last one is for a file that is not complete yet: its table of contents may be at the end. */
