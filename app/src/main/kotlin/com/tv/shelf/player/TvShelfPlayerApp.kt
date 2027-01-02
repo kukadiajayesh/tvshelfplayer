@@ -27,6 +27,7 @@ import com.tv.shelf.player.movies.Tmdb
 import com.tv.shelf.player.photos.Gallery
 import com.tv.shelf.player.photos.GoogleAlbums
 import com.tv.shelf.player.photos.GooglePhotos
+import com.tv.shelf.player.photos.SavedAlbums
 import com.tv.shelf.player.player.OtherPlayers
 import com.tv.shelf.player.torrent.Torrents
 import com.tv.shelf.player.torrent.WatchLater
@@ -46,7 +47,7 @@ class TvShelfPlayerApp : Application() {
   val thumbnails by lazy { ThumbnailLoader(cacheDir.resolve("stills"), drive) { share, path -> library.open(share, path) } }
 
   val look by lazy { LookChoice(getSharedPreferences("looks", MODE_PRIVATE)) }
-  val gallery by lazy { Gallery(library, GooglePhotos(this, filesDir.resolve("google-photos"), scope), GoogleAlbums(this, filesDir.resolve("google-albums.json"), scope), drive, scope, cacheDir.resolve("photos")) }
+  val gallery by lazy { Gallery(library, GooglePhotos(this, filesDir.resolve("google-photos"), scope), GoogleAlbums(this, filesDir.resolve("google-albums.json"), scope), drive, SavedAlbums(filesDir.resolve("photo-albums")), scope, cacheDir.resolve("photos")) }
   val explorer by lazy { Explorer(this, library, progress, gallery, drive, torrents, scope) }
   val account by lazy {
     Account(this, scope) { memory ->
@@ -79,6 +80,8 @@ class TvShelfPlayerApp : Application() {
     // Before anything is drawn, whichever screen Android opens first.
     look
     account.start()
+    // Reads the saved albums, so that they are there when somebody opens the photos.
+    scope.launch { gallery }
     registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
       override fun onActivityStarted(activity: Activity) { if (visible++ == 0) torrents.pause(false) }
       override fun onActivityStopped(activity: Activity) { if (--visible == 0) torrents.pause(true) }

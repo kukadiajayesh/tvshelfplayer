@@ -27,11 +27,12 @@ import kotlinx.coroutines.withContext
 data class GalleryState(val albums: List<Album> = emptyList(), val isLooking: Boolean = false, val silent: List<String> = emptyList(), val refused: List<String> = emptyList())
 
 /**
- * All albums of all PCs, and what was picked or chosen in Google Photos. The PCs are only looked for once the viewer opens
- * the gallery, and not again for a while.
+ * All albums of all PCs, and what was picked or chosen in Google Photos. Starts with what was there the last time. The PCs are
+ * only looked for once the viewer opens the gallery, and not again for a while.
  */
-class Gallery(private val library: LibraryRepository, val google: GooglePhotos, val albums: GoogleAlbums, drive: GoogleDrive, private val scope: CoroutineScope, cache: File) {
-  private val mutableState = MutableStateFlow(GalleryState())
+class Gallery(private val library: LibraryRepository, val google: GooglePhotos, val albums: GoogleAlbums, drive: GoogleDrive, private val saved: SavedAlbums, private val scope: CoroutineScope, cache: File) {
+  // Until the saved albums are there. Nobody should take that moment for an empty gallery.
+  private val mutableState = MutableStateFlow(GalleryState(isLooking = true))
   val state: StateFlow<GalleryState> = mutableState
   val loader = PhotoLoader(cache) { photo, side ->
     when (photo.share) {
@@ -46,6 +47,12 @@ class Gallery(private val library: LibraryRepository, val google: GooglePhotos, 
   private var restMs = STALE_MS
   /** The PCs as they were when it last looked. Another password or address may change everything. */
   private var lookedOn = emptyList<PcConfig>()
+
+  private val owners get() = library.state.value.pcs.associate { it.id to it.owner }
+  private val opening = scope.launch(Dispatchers.IO) {
+    val before = saved.load(owners)
+    mutableState.update { s -> s.copy(albums = sorted(s.albums + before.filter { album -> s.albums.none { it.id == album.id } }), isLooking = look != null) }
+  }
 
   init {
     scope.launch {
@@ -73,6 +80,8 @@ class Gallery(private val library: LibraryRepository, val google: GooglePhotos, 
     // Marked right away, so nobody takes the moment before it starts for the end.
     mutableState.update { s -> s.copy(isLooking = true, silent = emptyList(), refused = emptyList(), albums = s.albums.filter { it.isFromGoogle || library.pcOf(it.share) in ids }) }
     look = scope.launch {
+      // What is gone by now has to be there first.
+      opening.join()
       withContext(Dispatchers.IO) { loader.tidy() }
       val answered = coroutineScope {
         sources.map { (pc, files) ->
@@ -113,6 +122,7 @@ class Gallery(private val library: LibraryRepository, val google: GooglePhotos, 
         }.awaitAll()
       }
       mutableState.update { it.copy(isLooking = false) }
+      withContext(Dispatchers.IO) { saved.save(mutableState.value.albums, owners) }
       lookedAt = SystemClock.elapsedRealtime()
       // Sooner again if something was missing, but not every time the viewer comes back from an album.
       restMs = if (answered.all { it }) STALE_MS else STALE_MS / 10

@@ -22,7 +22,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 - **Opens Google Drive** folder by folder, in **Files**, and plays the videos, music and photos in it. It is not searched, and nothing in it can be changed.
 - **Explores all files** on the drives your PCs share: open, copy, move, rename and delete them, make folders, search, and save them on the device or add files from it.
 - **Edits videos** in the file explorer: convert them to H.264 or H.265 and to a smaller picture, extract the sound, split them, join several, and remove noise from picture and sound. The new video lies beside the old one, which stays as it is.
-- **Shows your photos** from the PCs as albums, with a slideshow, and whole albums or single photos from Google Photos.
+- **Shows your photos** from the PCs as albums, with a slideshow, and whole albums or single photos from Google Photos. What was there the last time shows at once.
 
 ### The player
 

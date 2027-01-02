@@ -6,6 +6,7 @@ import com.tv.shelf.player.photos.LINKED_SHARE
 import com.tv.shelf.player.photos.PICKED_SHARE
 import com.tv.shelf.player.photos.Photo
 import com.tv.shelf.player.photos.PhotoScanner
+import com.tv.shelf.player.photos.SavedAlbums
 import com.tv.shelf.player.photos.decodeAlbums
 import com.tv.shelf.player.photos.decodeDevice
 import com.tv.shelf.player.photos.decodeItems
@@ -19,12 +20,16 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.json.JSONObject
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.random.Random
 
 class PhotosTest {
+  @get:Rule val temporary = TemporaryFolder()
+
   /** Folders end with a backslash. The number of a file is its time. */
   private class Pc(vararg val paths: Pair<String, Int>) : RemoteFiles {
     override fun shareNames() = listOf("D")
@@ -58,6 +63,23 @@ class PhotosTest {
     assertFalse(PhotoScanner.isPhoto("button.png", 2_000))
     assertFalse(PhotoScanner.isPhoto("clip.mp4", 3_000_000))
     assertFalse(PhotoScanner.isPhoto("jpg", 3_000_000))
+  }
+
+  @Test fun remembersTheAlbumsOfThePcs() {
+    val file = temporary.root.resolve("albums")
+    val trip = Album("D", "Pictures\\Goa", "Goa", listOf(Photo("D", "Pictures\\Goa\\é 1.jpg", 5_000_000_000, 9), Photo("D", "Pictures\\Goa\\2.jpg", 2, 3)))
+    val shared = Album("pc2:Photos", "", "Photos", listOf(Photo("pc2:Photos", "a.jpg", 1, 1)))
+    val picked = Album(PICKED_SHARE, "", "Google Photos", listOf(Photo(PICKED_SHARE, "/data/a.jpg", 1, 1, "a")))
+    val owners = mapOf("" to "192.168.1.20|me|", "pc2" to "pc2|192.168.1.30|me|")
+    SavedAlbums(file).save(listOf(trip, shared, picked), owners)
+    // Google Photos keeps its own.
+    assertEquals(listOf(trip, shared), SavedAlbums(file).load(owners))
+    // One PC has another address now, and the other one is gone.
+    assertEquals(listOf(shared), SavedAlbums(file).load(owners + ("" to "192.168.1.99|me|")))
+    assertEquals(listOf(trip), SavedAlbums(file).load(owners - "pc2"))
+    file.writeBytes(file.readBytes().let { it.copyOf(it.size / 2) })
+    assertTrue(SavedAlbums(file).load(owners).isEmpty())
+    assertTrue(SavedAlbums(temporary.root.resolve("none")).load(owners).isEmpty())
   }
 
   @Test fun readsTheAlbumsOfGooglePhotos() {
