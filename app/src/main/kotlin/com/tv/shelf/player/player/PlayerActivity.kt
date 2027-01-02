@@ -263,6 +263,7 @@ class PlayerActivity : ComponentActivity() {
       delay(1_000)
       val shouldPlay = player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE && !hasError && countdown == null &&
         over.skippingTo == null && (player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_READY)
+      if (over.decoders.isSoundPassedOn && player.isPlaying) renderers.soundPasses(player.audioFormat)
       val before = counters
       counters = player.videoDecoderCounters?.takeIf { over.decoders.picture != null }?.also { it.ensureUpdated() }
       if (counters !== before || counters == null || counters.renderedOutputBufferCount > 0) picture.reset()
@@ -472,6 +473,10 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onPlayerError(error: PlaybackException) {
+      if (error is ExoPlaybackException && renderers?.leaveSoundToFfmpeg(error) == true) {
+        Log.w("PlayerActivity", "The device can't play the sound ${Format.toLogString(error.rendererFormat)}")
+        return prepareAnew(player)
+      }
       if (over.decoding != Decoding.Automatic && error.errorCode in 4000..4999) return backToAutomatic()
       if (error.errorCode in 4000..4999 && error is ExoPlaybackException && !ChosenRenderers.isFfmpeg(error) && leaveToFfmpeg(error.rendererFormat)) return
       val causes = generateSequence<Throwable>(error) { it.cause }.take(20).toList()

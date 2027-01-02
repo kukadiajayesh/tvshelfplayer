@@ -7,6 +7,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.CodecParameters
@@ -107,6 +108,17 @@ enum class Decoding(val label: String, val short: String) {
   }
 }
 
+/**
+ * Remembers which sounds the TV or receiver does not take as they are. Failing once may be bad luck, such as a receiver that is still
+ * switching, and must not cost the viewer Dolby for good.
+ */
+class PassedSounds {
+  private val failures = ConcurrentHashMap<String, Int>()
+  val hopeless: Set<String> get() = failures.filterValues { it >= 2 }.keys
+  fun failed(type: String) { failures[type] = (failures[type] ?: 0) + 1 }
+  fun worked(type: String) { failures.remove(type) }
+}
+
 /** Lets the viewer choose the kind of decoder. Changes take effect the next time the player is prepared. */
 @OptIn(UnstableApi::class)
 class ChosenRenderers(private val context: Context) : DefaultRenderersFactory(context) {
@@ -134,11 +146,29 @@ class ChosenRenderers(private val context: Context) : DefaultRenderersFactory(co
       when {
         MimeTypes.isVideo(type) -> all.filter { decoding.allows(it.hardwareAccelerated, it.softwareOnly) }
         // Without one of the device's, FFmpeg gets it.
-        decoding == Decoding.Software && MimeTypes.isAudio(type) && FfmpegLibrary.supportsFormat(type) -> emptyList()
+        (decoding == Decoding.Software || (notPassed + notDecoded).any { isSameSound(it, type) }) && MimeTypes.isAudio(type) && FfmpegLibrary.supportsFormat(type) -> emptyList()
         else -> all
       }
     }
   }
+
+  /** Kinds of sound that this player no longer hands to the TV or receiver as they are, and those that the device's decoder failed at. */
+  private val notPassed = ConcurrentHashMap.newKeySet<String>().apply { addAll(passing.hopeless) }
+  private val notDecoded = ConcurrentHashMap.newKeySet<String>()
+
+  /** The device could not play a sound, although it says so, as some do about DTS-HD. FFmpeg decodes it then. Returns false if that is no way out. */
+  fun leaveSoundToFfmpeg(error: ExoPlaybackException): Boolean {
+    val type = error.rendererFormat?.sampleMimeType ?: return false
+    if (error.rendererName != "MediaCodecAudioRenderer" || !MimeTypes.isAudio(type) || !FfmpegLibrary.supportsFormat(type)) return false
+    return when (error.errorCode) {
+      PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED -> notPassed.add(type).also { if (it) passing.failed(type) }
+      in 4000..4999 -> notDecoded.add(type)
+      else -> false
+    }
+  }
+
+  /** The TV or receiver plays this sound as it is. */
+  fun soundPasses(format: Format?) { format?.sampleMimeType?.let(passing::worked) }
 
   /** Whether FFmpeg could decode this picture here at all. */
   fun canFfmpeg(format: Format) = format.cryptoType == C.CRYPTO_TYPE_NONE && MimeTypes.isVideo(format.sampleMimeType) && FfmpegLibrary.supportsFormat(format.sampleMimeType!!) && !isTooLarge(format)
@@ -188,15 +218,19 @@ class ChosenRenderers(private val context: Context) : DefaultRenderersFactory(co
   override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioOutputPlaybackParams: Boolean): AudioSink? {
     val sink = super.buildAudioSink(context, enableFloatOutput, enableAudioOutputPlaybackParams) ?: return null
     return object : ForwardingAudioSink(sink) {
-      private fun isLeftToTv(format: Format) = format.sampleMimeType != MimeTypes.AUDIO_RAW
-      override fun supportsFormat(format: Format) = !(isDecodingAll && isLeftToTv(format)) && super.supportsFormat(format)
-      override fun getFormatSupport(format: Format) = if (isDecodingAll && isLeftToTv(format)) AudioSink.SINK_FORMAT_UNSUPPORTED else super.getFormatSupport(format)
+      private fun isRefused(format: Format) = format.sampleMimeType != MimeTypes.AUDIO_RAW && (isDecodingAll || format.sampleMimeType?.let { it in notPassed } == true)
+      override fun supportsFormat(format: Format) = !isRefused(format) && super.supportsFormat(format)
+      override fun getFormatSupport(format: Format) = if (isRefused(format)) AudioSink.SINK_FORMAT_UNSUPPORTED else super.getFormatSupport(format)
     }
   }
   companion object {
     /** Bytes. TVs with 2 GB have a little less than that, and those with 3 GB a little less than 3. */
     private const val SMALL_MEMORY = 2_500_000_000L
     private const val LARGEST_IF_SMALL = 1920 * 1088
+    /** For as long as the app runs: with another receiver it may be different. */
+    private val passing = PassedSounds()
+    /** A device that has no decoder for the one may offer that for the other, which leaves out the better part of the sound. */
+    fun isSameSound(one: String, other: String) = one == other || listOf("audio/vnd.dts", "audio/eac3").any { one.startsWith(it) && other.startsWith(it) }
     fun isFfmpeg(decoder: String) = decoder.startsWith("ffmpeg", ignoreCase = true)
     fun isFfmpeg(error: ExoPlaybackException) = error.rendererName == "FfmpegVideoRenderer"
   }

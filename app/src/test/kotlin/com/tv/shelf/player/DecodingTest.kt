@@ -1,7 +1,9 @@
 package com.tv.shelf.player
 
+import com.tv.shelf.player.player.ChosenRenderers
 import com.tv.shelf.player.player.Decoding
 import com.tv.shelf.player.player.Ordinal
+import com.tv.shelf.player.player.PassedSounds
 import com.tv.shelf.player.player.PictureWatch
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -44,5 +46,24 @@ class DecodingTest {
     // FFmpeg left one out, or has them in another order.
     assertEquals(null, commentary.among(listOf("en", "hi")))
     assertEquals(null, commentary.among(listOf("en", "hi", "en")))
+  }
+
+  @Test fun knowsSoundsThatStandInForEachOther() {
+    assertEquals(true, ChosenRenderers.isSameSound("audio/vnd.dts.hd", "audio/vnd.dts"))
+    assertEquals(true, ChosenRenderers.isSameSound("audio/eac3-joc", "audio/eac3"))
+    assertEquals(true, ChosenRenderers.isSameSound("audio/true-hd", "audio/true-hd"))
+    assertEquals(false, ChosenRenderers.isSameSound("audio/vnd.dts.hd", "audio/ac3"))
+    assertEquals(false, ChosenRenderers.isSameSound("audio/eac3", "audio/ac3"))
+  }
+
+  @Test fun givesUpPassingASoundOnOnlyIfItNeverWorks() {
+    val sounds = PassedSounds()
+    sounds.failed("audio/eac3-joc")
+    assertEquals(emptySet<String>(), sounds.hopeless)
+    sounds.worked("audio/eac3-joc")
+    sounds.failed("audio/eac3-joc")
+    sounds.failed("audio/vnd.dts.hd")
+    sounds.failed("audio/vnd.dts.hd")
+    assertEquals(setOf("audio/vnd.dts.hd"), sounds.hopeless)
   }
 }
