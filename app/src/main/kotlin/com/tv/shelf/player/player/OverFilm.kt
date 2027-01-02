@@ -314,8 +314,9 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
   var last by remember { mutableStateOf(PlayerMenu.Subtitles) }
   val places = remember { mutableStateMapOf<PlayerMenu, Rect>() }
   val buttons = remember { PlayerMenu.entries.associateWith { FocusRequester() } }
-  LaunchedEffect(state.touches, menu) {
-    if (menu != null || state.isSound) return@LaunchedEffect
+  LaunchedEffect(state.touches, menu, isPlaying) {
+    // While the film is paused they stay, until the viewer closes them.
+    if (menu != null || state.isSound || !isPlaying) return@LaunchedEffect
     delay(HIDE_AFTER_MS)
     state.close()
   }

@@ -63,6 +63,7 @@ import com.tv.shelf.player.movies.Films
 import com.tv.shelf.player.movies.infoKey
 import com.tv.shelf.player.torrent.TorrentException
 import com.tv.shelf.player.torrent.isTorrent
+import com.tv.shelf.player.ui.LocalCanFrost
 import com.tv.shelf.player.ui.LocalLayout
 import com.tv.shelf.player.ui.TvShelfPlayerTheme
 import com.tv.shelf.player.ui.currentLayout
@@ -182,7 +183,7 @@ class PlayerActivity : ComponentActivity() {
       .setHandleAudioBecomingNoisy(true)
       .setSeekBackIncrementMs(SEEK_MS)
       .setSeekForwardIncrementMs(SEEK_MS)
-      // A TCL TV refuses to follow the frame rate of a film, and Android then keeps asking. The controls were seen to freeze there.
+      // A TCL TV refuses to follow the frame rate of a film, and Android then keeps asking.
       .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
       // The next video is announced first, but one song simply follows the other.
       .setPauseAtEndOfMediaItems(!over.isSound)
@@ -640,7 +641,10 @@ class PlayerActivity : ComponentActivity() {
     }
     fun layer(content: @Composable () -> Unit) = ComposeView(this).apply {
       setContent {
-        TvShelfPlayerTheme { CompositionLocalProvider(LocalLayout provides currentLayout(isTv), content = content) }
+        TvShelfPlayerTheme {
+          // Glass over a film needs stills of it. On a TCL TV taking one stops the graphics chip from drawing anything more over a film, so the controls never showed.
+          CompositionLocalProvider(LocalLayout provides currentLayout(isTv), LocalCanFrost provides (LocalCanFrost.current && !isTv), content = content)
+        }
       }
     }
     root = FrameLayout(this).apply {
