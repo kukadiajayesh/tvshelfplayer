@@ -396,8 +396,9 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
         PlayerMenu.Decoder -> Decoding.entries.map { kind ->
           val note = when (kind) {
             Decoding.Automatic -> "The app picks what works"
-            Decoding.Hardware -> "The device's own chip, fast"
-            Decoding.Software -> "Slower. For wrong colors or a broken picture"
+            Decoding.HardwarePlus -> "The device's chip, and FFmpeg opens the file. For odd files, not for HDR"
+            Decoding.Hardware -> "The device's chip, fast. Best for 4K and HDR"
+            Decoding.Software -> "The app itself, slower. For wrong colors or a broken picture"
           }
           Choice(kind.label, note, kind == state.decoding) { onDecoding(kind); close() }
         }

@@ -34,17 +34,37 @@ data class TrackTraits(val language: String?, val label: String?, val isForced: 
   }
 }
 
+/** Which one of how many tracks of a kind was chosen. */
+data class Ordinal(val index: Int, val count: Int, val language: String?) {
+  /** The same one among [languages], of the same file that somebody else took apart. Null if the tracks are others. */
+  fun among(languages: List<String?>): Int? = index.takeIf { languages.size == count && languages.getOrNull(index) == language }
+}
+
 /** Remembers the audio and subtitles the viewer picked, and picks the same in every other video. */
 @OptIn(UnstableApi::class)
 class TrackMemory(private val prefs: SharedPreferences) {
   /** The last parameters this class knows of: whatever differs from them was changed by the viewer. */
   private var known: TrackSelectionParameters? = null
 
+  /** What is chosen now, for [apply] when the same video is taken apart anew: then the names of the tracks may be missing. */
+  fun ordinals(tracks: Tracks, now: TrackSelectionParameters): Map<Int, Ordinal> = listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT).mapNotNull { type ->
+    val chosen = now.override(type) ?: return@mapNotNull null
+    val all = all(type, tracks)
+    val index = all.indexOfFirst { (group, track) -> group.mediaTrackGroup == chosen.mediaTrackGroup && track == chosen.trackIndices.first() }
+    if (index < 0) null else type to Ordinal(index, all.size, all[index].let { (group, track) -> group.getTrackFormat(track).language })
+  }.toMap()
+
+  private fun all(type: Int, tracks: Tracks) = tracks.groups.filter { it.type == type }.flatMap { group -> (0 until group.length).map { group to it } }
+
   /** The parameters for a video that has [tracks]. Call once for each video, and use what it returns. */
-  fun apply(tracks: Tracks, current: TrackSelectionParameters): TrackSelectionParameters {
+  fun apply(tracks: Tracks, current: TrackSelectionParameters, before: Map<Int, Ordinal> = emptyMap()): TrackSelectionParameters {
+    fun same(type: Int) = before[type]?.let { ordinal ->
+      val all = all(type, tracks)
+      ordinal.among(all.map { (group, track) -> group.getTrackFormat(track).language })?.let { all[it] }
+    }?.let { (group, track) -> TrackSelectionOverride(group.mediaTrackGroup, track) }
     val builder = current.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).clearOverridesOfType(C.TRACK_TYPE_TEXT)
-    find(AUDIO, C.TRACK_TYPE_AUDIO, tracks)?.let(builder::setOverrideForType)
-    val text = find(TEXT, C.TRACK_TYPE_TEXT, tracks)
+    (same(C.TRACK_TYPE_AUDIO) ?: find(AUDIO, C.TRACK_TYPE_AUDIO, tracks))?.let(builder::setOverrideForType)
+    val text = same(C.TRACK_TYPE_TEXT) ?: find(TEXT, C.TRACK_TYPE_TEXT, tracks)
     if (text != null) builder.setOverrideForType(text)
     builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
     // Off means off, except for the foreign parts of a film; that is how the player's own "None" works.

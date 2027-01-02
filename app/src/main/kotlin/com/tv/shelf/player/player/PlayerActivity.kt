@@ -36,6 +36,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
@@ -44,8 +45,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DecoderCounters
+import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
@@ -71,6 +73,7 @@ import com.tv.shelf.player.ui.formatSize
 import com.tv.shelf.player.ui.formatTime
 import com.tv.shelf.player.ui.isTv
 import com.tv.shelf.player.ui.nameAndYear
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegOpener
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -96,6 +99,13 @@ class PlayerActivity : ComponentActivity() {
   private var messageTimer: Job? = null
   private var watcher: Job? = null
   private var renderers: ChosenRenderers? = null
+  private var sources: ChosenSources? = null
+  private var events: Events? = null
+  /** What could not open the file of this video: the player, and FFmpeg. */
+  private var hasUsualFailed = false
+  private var hasFfmpegFailed = false
+  /** The player has to get its videos again, for another way to open one. */
+  private var isReopening = false
   private var restart: Job? = null
   private var skipTimer: Job? = null
   private var lastSkipAt = 0L
@@ -184,9 +194,13 @@ class PlayerActivity : ComponentActivity() {
   private fun startPlayer() {
     val renderers = ChosenRenderers(this).also { it.decoding = over.decoding }
     this.renderers = renderers
+    val sources = ChosenSources(VideoDataSource.Factory(app.library::open, app.drive, app.torrents))
+    this.sources = sources
+    openAsWanted()
+    isReopening = false
     val movieAudio = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
     val player = ExoPlayer.Builder(this, renderers)
-      .setMediaSourceFactory(DefaultMediaSourceFactory(VideoDataSource.Factory(app.library::open, app.drive, app.torrents)))
+      .setMediaSourceFactory(sources)
       .setAudioAttributes(movieAudio, /* handleAudioFocus = */ true)
       .setHandleAudioBecomingNoisy(true)
       .setSeekBackIncrementMs(SEEK_MS)
@@ -198,7 +212,7 @@ class PlayerActivity : ComponentActivity() {
       .build()
     this.player = player
     session = MediaSession.Builder(this, player).build()
-    player.addListener(Events(player))
+    player.addListener(Events(player).also { events = it })
     player.addAnalyticsListener(DecoderListener(over.decoders, renderers::kindOf))
     playerView.player = player
     over.player = player
@@ -242,11 +256,28 @@ class PlayerActivity : ComponentActivity() {
   /** Gets a video going again that stands still for no good reason, see [StuckWatch]. */
   private suspend fun watch(player: ExoPlayer, renderers: ChosenRenderers) {
     val stuck = StuckWatch()
+    val picture = PictureWatch()
+    var counters: DecoderCounters? = null
+    var work = 0
     while (true) {
       delay(1_000)
       val shouldPlay = player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE && !hasError && countdown == null &&
         over.skippingTo == null && (player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_READY)
-      val attempt = stuck.tick(shouldPlay, player.currentPosition, player.totalBufferedDuration)
+      val before = counters
+      counters = player.videoDecoderCounters?.takeIf { over.decoders.picture != null }?.also { it.ensureUpdated() }
+      if (counters !== before || counters == null || counters.renderedOutputBufferCount > 0) picture.reset()
+      else if (!over.decoders.isPictureByApp && (over.decoding != Decoding.Automatic || canLeaveToFfmpeg(player.videoFormat))) {
+        // The first picture comes before the sound starts, so without one that is not to blame.
+        if (picture.tick(shouldPlay && (player.playbackState == Player.STATE_READY || player.totalBufferedDuration >= StuckWatch.ENOUGH_MS))) {
+          if (over.decoding == Decoding.Automatic) leaveToFfmpeg(player.videoFormat) else backToAutomatic()
+        }
+        continue
+      }
+      // After a jump FFmpeg has to work through everything since the last whole picture. On a TV that takes a while, but it gets there.
+      val done = counters?.run { queuedInputBufferCount + skippedOutputBufferCount + droppedBufferCount + renderedOutputBufferCount } ?: 0
+      val isWorking = over.decoders.isPictureByApp && done != work
+      work = done
+      val attempt = stuck.tick(shouldPlay && !isWorking, player.currentPosition, player.totalBufferedDuration)
       if (attempt == 0) continue
       Log.w("PlayerActivity", "Stuck at ${player.currentPosition}, attempt $attempt")
       // Starting the TV's sound anew did not help, so do without its Dolby decoder.
@@ -257,8 +288,14 @@ class PlayerActivity : ComponentActivity() {
 
   /** Keeps the place, but lets go of the decoders and the sound. The TV needs a moment to put its driver to rest. */
   private suspend fun startAnew(player: ExoPlayer) {
+    val chosen = tracks.ordinals(player.currentTracks, player.trackSelectionParameters)
     player.stop()
     delay(600)
+    if (isReopening) {
+      isReopening = false
+      events?.chooseTracksAgain(chosen)
+      player.setMediaItems(queue.map(::mediaItem), player.currentMediaItemIndex, player.currentPosition)
+    }
     player.prepare()
   }
 
@@ -267,6 +304,41 @@ class PlayerActivity : ComponentActivity() {
     if (decoding == over.decoding) return
     over.decoding = decoding
     renderers?.decoding = decoding
+    renderers?.hasDeviceFailed = false
+    if (decoding == Decoding.HardwarePlus) hasFfmpegFailed = false
+    openAsWanted()
+    prepareAnew(player)
+  }
+
+  /** HW+ has FFmpeg open the file. Every other choice does so for a file that the player can't open. */
+  private val opensWithFfmpeg get() = !hasFfmpegFailed && (over.decoding == Decoding.HardwarePlus || hasUsualFailed)
+
+  private fun openAsWanted() {
+    val sources = sources ?: return
+    val id = currentId.takeIf { opensWithFfmpeg }
+    if (sources.withFfmpeg != id) isReopening = true
+    sources.withFfmpeg = id
+    over.decoders.isOpenedByApp = id != null
+  }
+
+  /** After a file could not be opened or read on. Returns false if everything was tried. */
+  private fun openOtherwise(): Boolean {
+    val player = player ?: return false
+    if (opensWithFfmpeg) {
+      hasFfmpegFailed = true
+      if (over.decoding != Decoding.HardwarePlus) return false
+      backToAutomatic()
+      return true
+    }
+    if (hasUsualFailed || hasFfmpegFailed) return false
+    Log.w("PlayerActivity", "Leaves the file to FFmpeg")
+    hasUsualFailed = true
+    openAsWanted()
+    prepareAnew(player)
+    return true
+  }
+
+  private fun prepareAnew(player: ExoPlayer) {
     restart?.cancel()
     restart = lifecycleScope.launch {
       // The player may be in the middle of telling about something.
@@ -277,9 +349,23 @@ class PlayerActivity : ComponentActivity() {
 
   /** What the viewer chose does not work for this video. */
   private fun backToAutomatic() {
-    val chosen = over.decoding.label.lowercase()
+    val chosen = over.decoding.label
     decodeWith(Decoding.Automatic)
-    showMessage("The $chosen decoder can't play this video. Back to automatic.", 5_000)
+    showMessage("$chosen can't play this video. Back to automatic.", 5_000)
+  }
+
+  private fun canLeaveToFfmpeg(format: Format?) = over.decoding == Decoding.Automatic && format != null && renderers?.run { !hasDeviceFailed && canFfmpeg(format) } == true
+
+  /** Lets FFmpeg go on with a picture that the device could not decode. Returns false if that is no way out. */
+  private fun leaveToFfmpeg(format: Format?): Boolean {
+    val player = player ?: return false
+    val renderers = renderers ?: return false
+    if (!canLeaveToFfmpeg(format)) return false
+    Log.w("PlayerActivity", "The device can't decode ${Format.toLogString(format)}")
+    renderers.hasDeviceFailed = true
+    prepareAnew(player)
+    showMessage("This device can't decode the picture. The app does it now, which may be less smooth.", 6_000)
+    return true
   }
 
   private fun mediaItem(video: Video): MediaItem = MediaItem.Builder()
@@ -312,9 +398,19 @@ class PlayerActivity : ComponentActivity() {
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
       cancelCountdown()
       val id = mediaItem?.mediaId ?: return
-      // Chosen for one video only.
-      if (id != currentId) decodeWith(Decoding.Automatic)
+      val isNew = id != currentId
       currentId = id
+      // Chosen for one video only.
+      if (isNew) {
+        hasUsualFailed = false
+        hasFfmpegFailed = false
+        val hadDeviceFailed = renderers?.hasDeviceFailed == true
+        if (over.decoding != Decoding.Automatic) decodeWith(Decoding.Automatic) else {
+          renderers?.hasDeviceFailed = false
+          openAsWanted()
+          if (hadDeviceFailed || isReopening) prepareAnew(player)
+        }
+      }
       val (name, about) = queue.firstOrNull { it.id == currentId }?.let(::describe) ?: return
       over.name = name
       over.about = about
@@ -337,6 +433,12 @@ class PlayerActivity : ComponentActivity() {
 
     /** The video whose tracks were chosen already. After that they are the viewer's. */
     private var chosenFor: String? = null
+    /** The same tracks are others when somebody else takes the file apart. */
+    fun chooseTracksAgain(before: Map<Int, Ordinal>) {
+      chosenFor = null
+      chosenBefore = before
+    }
+    private var chosenBefore = emptyMap<Int, Ordinal>()
 
     override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) = tracks.changed(parameters)
 
@@ -359,7 +461,8 @@ class PlayerActivity : ComponentActivity() {
       val id = player.currentMediaItem?.mediaId
       if (!tracks.isEmpty && chosenFor != id) {
         chosenFor = id
-        player.trackSelectionParameters = this@PlayerActivity.tracks.apply(tracks, player.trackSelectionParameters)
+        player.trackSelectionParameters = this@PlayerActivity.tracks.apply(tracks, player.trackSelectionParameters, chosenBefore)
+        chosenBefore = emptyMap()
       }
       val unsupported = listOf(C.TRACK_TYPE_VIDEO to "picture", C.TRACK_TYPE_AUDIO to "sound")
         .filter { (type, _) -> tracks.containsType(type) && !tracks.isTypeSupported(type, true) }
@@ -370,17 +473,20 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onPlayerError(error: PlaybackException) {
       if (over.decoding != Decoding.Automatic && error.errorCode in 4000..4999) return backToAutomatic()
+      if (error.errorCode in 4000..4999 && error is ExoPlaybackException && !ChosenRenderers.isFfmpeg(error) && leaveToFfmpeg(error.rendererFormat)) return
+      val causes = generateSequence<Throwable>(error) { it.cause }.take(20).toList()
+      val isConnection = error.errorCode in 2000..2999 && error.errorCode !in OPENING_FAILED || causes.any { it is FfmpegOpener.InputLost }
+      if (error.errorCode in OPENING_FAILED && causes.none { it is FfmpegOpener.InputLost } && openOtherwise()) return
       hasError = true
       over.close()
-      val isConnection = error.errorCode in 2000..2999
-      val needsSignIn = generateSequence<Throwable>(error) { it.cause }.take(20).any { it is SignInNeeded }
+      val needsSignIn = causes.any { it is SignInNeeded }
       val video = queue.firstOrNull { it.id == currentId }
       val hasDriveCopy = isConnection && video?.isOnGoogleDrive == false && AllInOne(app.library.state.value).copyOf(video) != null
       if (hasDriveCopy) app.library.markUnreachable(video)
       showMessage(
         if (hasDriveCopy) "The PC is not answering. Press Back and choose this video again to play it from Google Drive."
         else if (needsSignIn) "Google Drive needs you to sign in again. Press Back to do that."
-        else if (video?.isTorrent == true && isConnection) generateSequence<Throwable>(error) { it.cause }.take(20).firstOrNull { it is TorrentException }?.message ?: "The download has stopped. Press Back and open the torrent again."
+        else if (video?.isTorrent == true && isConnection) causes.firstOrNull { it is TorrentException }?.message ?: "The download has stopped. Press Back and open the torrent again."
         else if (isConnection) "Lost the connection to ${if (currentId.startsWith(DriveTree.SHARE)) "Google Drive" else "the PC"}. ${if (isTv) "Press OK" else "Tap"} to try again."
         else "This device can't play this file. It may be damaged, still downloading, or in an unsupported format.",
         durationMs = null,
@@ -472,7 +578,11 @@ class PlayerActivity : ComponentActivity() {
 
   private fun tryAgain(player: ExoPlayer) {
     showMessage("Trying again…", durationMs = null)
-    player.prepare()
+    // The file may be complete by now.
+    hasUsualFailed = false
+    hasFfmpegFailed = false
+    openAsWanted()
+    if (isReopening) prepareAnew(player) else player.prepare()
     player.play()
   }
 
@@ -738,6 +848,11 @@ class PlayerActivity : ComponentActivity() {
     private const val SKIP_WAIT_MS = 350L
     private const val RESUME_MESSAGE_MS = 5_000L
     private const val NEXT_SECONDS = 10
+    /** The last one is for a file that is not complete yet: its table of contents may be at the end. */
+    private val OPENING_FAILED = setOf(
+      PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+      PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+    )
 
     fun intent(context: Context, video: Video, isFromStart: Boolean = false): Intent =
       Intent(context, PlayerActivity::class.java).putExtra(EXTRA_VIDEO, video.id).putExtra(EXTRA_FROM_START, isFromStart)

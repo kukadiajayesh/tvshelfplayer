@@ -1,5 +1,5 @@
 // The decoder can only be seen from inside this package.
-package androidx.media3.decoder.ffmpeg
+package io.github.anilbeesetti.nextlib.media3ext.ffdecoder
 
 import android.media.MediaCodec
 import android.view.Surface

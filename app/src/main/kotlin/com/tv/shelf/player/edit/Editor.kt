@@ -22,9 +22,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.container.Mp4OrientationData
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceBitmapLoader
-import androidx.media3.decoder.ffmpeg.FfmpegSoundCodec
 import androidx.media3.effect.Presentation
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.inspector.MetadataRetriever
 import androidx.media3.muxer.Mp4Muxer
 import androidx.media3.muxer.Muxer
 import androidx.media3.muxer.MuxerUtil
@@ -47,6 +47,7 @@ import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.files.NotPossible
 import com.tv.shelf.player.player.VideoDataSource
 import com.tv.shelf.player.smb.apiStatus
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegSoundCodec
 import java.io.IOException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingQueue
@@ -65,10 +66,8 @@ class Editor(private val context: Context, sources: DataSource.Factory) {
   /** A video with what is known about its picture and sound. */
   class Source(val video: Video, val facts: Facts, internal val picture: Format?, internal val sound: Format?)
 
-  // The new one is in a library of its own, which is not finished yet.
-  @Suppress("DEPRECATION")
   fun look(video: Video): Source = try {
-    androidx.media3.exoplayer.MetadataRetriever.Builder(context, itemOf(video)).setMediaSourceFactory(mediaSources).build().use { retriever ->
+    MetadataRetriever.Builder(context, itemOf(video)).setMediaSourceFactory(mediaSources).build().use { retriever ->
       val groups = retriever.retrieveTrackGroups()
       val duration = retriever.retrieveDurationUs()
       val formats = groups.get(LONGEST_LOOK_S, TimeUnit.SECONDS).let { all -> (0 until all.length).map { all[it].getFormat(0) } }

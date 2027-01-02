@@ -30,7 +30,7 @@ An Android app that plays the videos on your Windows PCs and in Google Drive, on
 
 - Subtitles from the video or from a file beside it, and a choice of sound.
 - Picture size: fit, crop, or zoom up to 300%. On a phone you can pinch.
-- Decoder: automatic, hardware or software. The button shows which one is in use.
+- Decoder: **HW** is the device's chip. **HW+** too, but FFmpeg opens the file. **SW** is FFmpeg in the app. **Automatic** takes HW, and FFmpeg for what the device can't open or decode, such as H.264 with 10 bits. The button shows what is in use.
 - Announces the next episode and counts down to it.
 - **Next** and **Previous** in the player go to the next episode, or from a film to the next one in the list of movies, each where you stopped.
 
@@ -170,7 +170,8 @@ The same sign-in also asks for Google Drive and Google Photos, so set those up f
 - **Torrents** are also shared with others while you watch, and they can see the address of your network. The video is deleted from the device when you leave the page. It needs as much free space as the video is large. On a TV the easiest way is to put the `.torrent` file in the Downloads folder of a PC. Only open what you are allowed to watch.
 - **Glass** comes in two kinds, in **Settings > Kind of glass**: frosted, which blurs what is behind a panel, and liquid, which is clearer and bends it deep into the edges. Both need Android 12. Before Android 13 liquid glass is only clear, with bright edges, and bends nothing. Devices that advise against it, as many TVs do, get solid panels. **Settings > Glass effects** turns it on anyway. Over a playing film, TVs always get solid panels.
 - **Editing videos** happens on your device, which reads from the PC and writes back to it, and needs no room for that. Splitting, extracting AAC sound and joining parts of the same video only copy, which is quick and loses nothing. Whatever needs a new picture can take as long as the video is, or longer, on a TV above all. Only the first sound track is kept, no subtitles from inside the video, and HDR becomes a normal picture.
-- **The software decoder** is slow. Use it for videos with wrong colors or a broken picture.
+- **HW+** is for odd files that HW can't play properly. It can't open HDR films, and some kinds of sound. Then the player goes back to automatic.
+- **SW** is slow. Use it for videos with wrong colors or a broken picture. Many TVs are too weak for 1080p with it. With less than 3 GB of memory it takes nothing larger than that.
 - Without a [signing key](#the-signing-key) of your own, the release build is signed with the debug key.
 
 ## Development
@@ -204,3 +205,5 @@ Some of them talk to a real file server, and are skipped unless `SMB_TEST_HOST`,
 Descriptions, pictures and ratings come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 The liquid glass is a port of [Liquid Glass UI](https://liquidglass.onemorethink.dev) by bilalgursen to Android, under the MIT license. The notices are in [licenses/liquid-glass.txt](licenses/liquid-glass.txt).
+
+FFmpeg comes with [NextLib](https://github.com/anilbeesetti/nextlib) by anilbeesetti, under the GPL 3.0.

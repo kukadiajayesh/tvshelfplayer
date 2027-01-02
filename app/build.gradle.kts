@@ -122,6 +122,7 @@ dependencies {
   implementation(libs.media3.transformer)
   implementation(libs.media3.effect)
   implementation(libs.media3.muxer)
+  implementation(libs.media3.inspector)
 
   implementation(libs.smbj)
   implementation(libs.smbj.rpc)
