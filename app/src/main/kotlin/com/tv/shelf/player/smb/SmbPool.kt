@@ -60,6 +60,7 @@ class SmbPool(private val config: PcConfig) : RemoteFiles, ErasableFiles, Closea
     SmbConfig.builder()
       .withTimeout(20, TimeUnit.SECONDS)
       .withReadBufferSize(MAX_READ)
+      .withSecurityProvider(FastSecurity())
       .build()
   )
   private var session: Session? = null
