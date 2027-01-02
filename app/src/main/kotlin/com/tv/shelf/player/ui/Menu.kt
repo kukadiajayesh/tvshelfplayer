@@ -107,7 +107,7 @@ fun Menu(
           .verticalScroll(rememberScrollState()).padding(8.dp)
       ) {
         if (title != null) Text(title, Modifier.padding(horizontal = 14.dp, vertical = 8.dp), style = Type.Note, color = Quiet)
-        choices.forEachIndexed { index, choice ->
+        StaysInside { choices.forEachIndexed { index, choice ->
           Pressable(
             choice.onClick, Modifier.fillMaxWidth().heightIn(min = 50.dp).then(if (index == start) Modifier.focusRequester(first) else Modifier),
             RoundedCornerShape(16.dp), rest = null, lift = 1.02f,
@@ -120,7 +120,7 @@ fun Menu(
               if (choice.isChosen) Icon(Icons.Check, null, Modifier.size(20.dp))
             }
           }
-        }
+        } }
       }
     }
   }

@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -59,6 +60,7 @@ fun Pressable(
   onHold: (() -> Unit)? = null,
   content: @Composable BoxScope.() -> Unit,
 ) {
+  val lift = if (LocalStaysInside.current) 1f else lift
   if (Look.isMaterial) return MaterialPressable(onClick, modifier, shape, rest, lift, isMain, label, role, onHold, content)
   val events = remember { MutableInteractionSource() }
   val isFocused by events.collectIsFocusedAsState()
@@ -134,6 +136,12 @@ private fun MaterialPressable(
 private fun Modifier.pressed(events: MutableInteractionSource, role: Role, onHold: (() -> Unit)?, onClick: () -> Unit) =
   if (onHold == null) clickable(events, indication = null, role = role, onClick = onClick)
   else combinedClickable(events, indication = null, role = role, onLongClickLabel = "More", onLongClick = onHold, onClick = onClick)
+
+/** For rows that fill a panel. Growing when it is selected, a row would reach the edge of the panel, and the same room all around looks better. */
+val LocalStaysInside = compositionLocalOf { false }
+
+@Composable
+fun StaysInside(content: @Composable () -> Unit) = CompositionLocalProvider(LocalStaysInside provides true, content = content)
 
 /** Big enough for a finger, and a little smaller for a remote, which never misses. */
 val ButtonHeight: Dp @Composable get() = if (LocalLayout.current.isTv) 44.dp else 50.dp

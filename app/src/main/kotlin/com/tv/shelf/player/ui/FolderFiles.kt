@@ -516,7 +516,7 @@ private fun FileRow(entry: Entry, where: String?, index: Int, count: Int, isPick
   val layout = LocalLayout.current
   var isFocused by remember { mutableStateOf(false) }
   Pressable(
-    onOpen, modifier.fillMaxWidth().heightIn(min = if (layout.isTv) 52.dp else 62.dp).onFocusChanged { isFocused = it.isFocused }.picking(isPicked), rowShape(index, count), rest = Panel.List.takeIf { Look.isMaterial }, lift = 1.015f, onHold = onHold,
+    onOpen, modifier.fillMaxWidth().heightIn(min = if (layout.isTv) 52.dp else 62.dp).onFocusChanged { isFocused = it.isFocused }.picking(isPicked), rowShape(index, count), rest = Panel.List.takeIf { Look.isMaterial }, lift = if (Look.isMaterial) 1.015f else 1f, onHold = onHold,
   ) {
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = if (onMore != null) 4.dp else 16.dp, top = 8.dp, bottom = 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
       if (isPicked != null) Icon(if (isPicked) Icons.Check else Icons.Plus, null, Modifier.size(22.dp).then(if (isPicked) Modifier else Modifier.alpha(0.3f)))

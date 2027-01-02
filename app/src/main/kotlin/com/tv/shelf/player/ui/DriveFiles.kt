@@ -148,7 +148,7 @@ private fun DriveFileRow(file: DriveFile, index: Int, count: Int, modifier: Modi
   var isFocused by remember { mutableStateOf(false) }
   val size = if (file.sizeBytes > 0) formatSize(file.sizeBytes) else ""
   val date = if (file.modifiedMillis > 0) formatDate(file.modifiedMillis) else ""
-  Pressable(onClick, modifier.fillMaxWidth().heightIn(min = if (layout.isTv) 52.dp else 62.dp).onFocusChanged { isFocused = it.isFocused }, rowShape(index, count), rest = Panel.List.takeIf { Look.isMaterial }, lift = 1.015f) {
+  Pressable(onClick, modifier.fillMaxWidth().heightIn(min = if (layout.isTv) 52.dp else 62.dp).onFocusChanged { isFocused = it.isFocused }, rowShape(index, count), rest = Panel.List.takeIf { Look.isMaterial }, lift = if (Look.isMaterial) 1.015f else 1f) {
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 16.dp, top = 8.dp, bottom = 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
       Icon(file.kind.sign, null, Modifier.size(24.dp))
       Column(Modifier.weight(1f)) {

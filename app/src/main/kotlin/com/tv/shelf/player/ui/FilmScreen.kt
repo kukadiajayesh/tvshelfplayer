@@ -95,6 +95,13 @@ fun FilmScreen(film: Video, info: MovieInfo?, all: AllInOne, films: Films, progr
   }
 }
 
+/** Goes on for [extra] behind what comes next, which does not move for that. */
+private fun Modifier.reachesBelow(extra: Dp) = layout { measurable, constraints ->
+  val more = extra.roundToPx()
+  val content = measurable.measure(constraints.copy(minHeight = constraints.minHeight + more, maxHeight = constraints.maxHeight + more))
+  layout(content.width, content.height - more) { content.place(0, 0) }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun WideFilm(film: Video, info: MovieInfo?, copies: List<CopyText>, actions: PlayActions, picture: @Composable BoxScope.() -> Unit) {
@@ -117,10 +124,10 @@ private fun WideFilm(film: Video, info: MovieInfo?, copies: List<CopyText>, acti
     Layered(behind = { picture() }, Modifier.fillMaxSize()) {
       Column(Modifier.fillMaxSize().padding(top = EdgeTop, bottom = EdgeBottom), verticalArrangement = Arrangement.Bottom) {
         // Scrolls where there is little room, such as on a phone on its side.
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState(), reverseScrolling = true).padding(horizontal = EdgeH), verticalArrangement = Arrangement.Bottom) {
+        Column(Modifier.weight(1f).reachesBelow(20.dp).verticalScroll(rememberScrollState(), reverseScrolling = true).padding(horizontal = EdgeH), verticalArrangement = Arrangement.Bottom) {
           About(film, info, Modifier.widthIn(max = if (Look.isMaterial) besidePicture else 480.dp), isWide = true)
-          // What scrolls is cut off at its edge, so the selected button needs room below to grow.
-          Row(Modifier.padding(top = 22.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+          // What scrolls is cut off at its edge, so the selected button needs room below for its shadow.
+          Row(Modifier.padding(top = 22.dp, bottom = 34.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             val best = copies.first()
             PillButton(if (best.left != null) "Resume, ${best.left}" else "Play", { actions.onPlay(best.video, false) }, Modifier.focusRequester(first), Icons.Play, isMain = true, height = 48.dp)
             if (best.left != null) PillButton("Start over", { actions.onPlay(best.video, true) }, height = 48.dp)

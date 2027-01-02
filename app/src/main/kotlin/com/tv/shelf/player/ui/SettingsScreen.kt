@@ -214,7 +214,7 @@ private fun accountSetting(account: Account, onClick: () -> Unit): Setting {
 @Composable
 fun PanelList(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) =
   if (Look.isMaterial) Column(modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), content = content)
-  else Column(modifier.fillMaxWidth().panel(Panel.List, RoundedCornerShape(26.dp)).padding(6.dp), content = content)
+  else StaysInside { Column(modifier.fillMaxWidth().panel(Panel.List, RoundedCornerShape(26.dp)).padding(6.dp), content = content) }
 
 @Composable
 private fun SettingRow(setting: Setting, shape: CornerBasedShape, modifier: Modifier, isFull: Boolean) {

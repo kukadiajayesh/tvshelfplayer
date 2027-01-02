@@ -108,7 +108,7 @@ fun FolderScreen(folder: Folder, all: AllInOne, progress: Map<String, Progress>,
       LazyColumn(Modifier.leavesOnly(FocusDirection.Right).focusRestorer(current), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         itemsIndexed(tree, key = { _, it -> it.first.id }) { index, (item, depth) ->
           Pressable(
-            { openId = item.id }, rest = if (index == at) Panel.Button else null, lift = 1.03f, shape = RoundedCornerShape(14.dp),
+            { openId = item.id }, rest = if (index == at) Panel.Button else null, lift = 1f, shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().height(46.dp).then(if (index == at) Modifier.focusRequester(current) else Modifier).remembered(focus, item.id)
               .onFocusChanged { if (it.isFocused) openId = item.id },
           ) {

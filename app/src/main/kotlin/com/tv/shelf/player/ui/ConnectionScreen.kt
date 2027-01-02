@@ -101,8 +101,8 @@ fun ConnectionScreen(current: PcConfig, connect: suspend (PcConfig) -> String?, 
       ask.label, value, onChange, hint = ask.hint, keyboardType = keyboardType, imeAction = imeAction,
       modifier = Modifier.zIndex(if (asked == ask.ordinal) 1f else 0f).then(if (ask == Ask.Host) Modifier.focusRequester(first) else Modifier).onFocusChanged { if (it.hasFocus) asked = ask.ordinal },
     ) { isFocused, text ->
-      val scale by animateFloatAsState(if (isFocused && !layout.isNarrow) 1.035f else 1f, settling(), label = "scale")
-      val shape = rowShape(ask.ordinal, Ask.entries.size)
+      val scale by animateFloatAsState(if (isFocused && !layout.isNarrow && !LocalStaysInside.current) 1.035f else 1f, settling(), label = "scale")
+      val shape = rowShape(ask.ordinal, Ask.entries.size - if (onFolders == null) 1 else 0)
       val ink = fieldInk(isFocused)
       val row = Modifier.fillMaxWidth().graphicsLayer {
         scaleX = scale
