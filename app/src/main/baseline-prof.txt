@@ -1,0 +1,41 @@
+# What Android compiles in advance, after an installation or while the device rests. Until then it has to work out every line
+# of the app while it runs, and a TV takes about ten times as long for that. Compose brings such a list of its own.
+HSPLcom/tv/shelf/player/**->**(**)**
+Lcom/tv/shelf/player/**;
+HSPLandroidx/tv/material3/**->**(**)**
+Landroidx/tv/material3/**;
+HSPLandroidx/collection/**->**(**)**
+Landroidx/collection/**;
+HSPLandroidx/datastore/**->**(**)**
+Landroidx/datastore/**;
+HSPLkotlinx/coroutines/**->**(**)**
+Lkotlinx/coroutines/**;
+HSPLkotlin/collections/**->**(**)**
+HSPLkotlin/coroutines/**->**(**)**
+HSPLkotlin/jvm/internal/**->**(**)**
+HSPLkotlin/sequences/**->**(**)**
+HSPLkotlin/text/**->**(**)**
+Lkotlin/**;
+# The PCs.
+HSPLcom/hierynomus/**->**(**)**
+Lcom/hierynomus/**;
+HSPLcom/rapid7/client/dcerpc/**->**(**)**
+HSPLnet/engio/mbassy/**->**(**)**
+# The player.
+HSPLandroidx/media3/common/**->**(**)**
+HSPLandroidx/media3/datasource/**->**(**)**
+HSPLandroidx/media3/decoder/**->**(**)**
+HSPLandroidx/media3/exoplayer/**->**(**)**
+HSPLandroidx/media3/extractor/**->**(**)**
+HSPLandroidx/media3/session/**->**(**)**
+HSPLandroidx/media3/ui/**->**(**)**
+HSPLio/github/anilbeesetti/nextlib/**->**(**)**
+# All of what draws. Its own list leaves out parts that a remote needs, such as moving the selection, and those were the worst.
+HSPLandroidx/compose/animation/**->**(**)**
+HSPLandroidx/compose/foundation/**->**(**)**
+HSPLandroidx/compose/runtime/**->**(**)**
+HSPLandroidx/compose/ui/**->**(**)**
+Landroidx/compose/**;
+HSPLandroidx/activity/**->**(**)**
+HSPLandroidx/lifecycle/**->**(**)**
+HSPLandroidx/savedstate/**->**(**)**

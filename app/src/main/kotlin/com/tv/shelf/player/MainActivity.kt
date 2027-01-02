@@ -23,6 +23,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -185,10 +186,11 @@ private fun Screens() {
   var players by remember { mutableStateOf(emptyList<OtherPlayer>()) }
   val preferred by otherPlayers.preference.collectAsStateWithLifecycle(otherPlayers.preferred)
   val usualPlayer = players.firstOrNull { it.packageName == preferred }
-  // Some may have been installed or removed in the meantime.
+  // Some may have been installed or removed in the meantime. Asking all of them for their names takes a TV a third of a second.
+  val scope = rememberCoroutineScope()
   LifecycleResumeEffect(Unit) {
-    players = otherPlayers.installed()
-    onPauseOrDispose {}
+    val asking = scope.launch { players = withContext(Dispatchers.IO) { otherPlayers.installed() } }
+    onPauseOrDispose { asking.cancel() }
   }
   val movies by context.app.movies.all.collectAsStateWithLifecycle()
   val launcher = rememberLauncherForActivityResult(StartActivityForResult()) { otherPlayers.closed(it, context.app.progress) }
