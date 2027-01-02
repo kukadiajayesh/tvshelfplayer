@@ -55,20 +55,31 @@ import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.movies.ArtSize
 import com.tv.shelf.player.movies.MovieInfo
 import com.tv.shelf.player.movies.infoKey
-import kotlinx.coroutines.delay
 
 private const val MAX_FILMS = 5
 private const val FILM_MS = 8_000L
-private const val STEPS = 100
 
-/** The newest films, shown large. Kept outside the list, so scrolling away and back changes nothing. */
-class Featured(val all: List<Video>) {
+/**
+ * The newest films, shown large. Kept outside the list, so scrolling away and back changes nothing.
+ * When there are other films than [before], the one on show stays, and the pictures that are there already.
+ */
+class Featured(val all: List<Video>, before: Featured? = null) {
   private val pictures = mutableStateMapOf<String, Bitmap>()
   /** The films whose picture came from TMDB, with its address there. */
   private val art = mutableMapOf<String, String>()
   private var currentId by mutableStateOf<String?>(null)
   /** How much of its time the current film has had, from 0 to 1. Only read while drawing. */
   var elapsed by mutableFloatStateOf(0f)
+
+  init {
+    if (before != null) {
+      all.forEach { film ->
+        before.pictures[film.id]?.let { pictures[film.id] = it }
+        before.art[film.id]?.let { art[film.id] = it }
+      }
+      currentId = before.current?.id
+    }
+  }
 
   /** Only films with a picture, because that is most of it. Until the first is ready, one without. */
   val films: List<Video> get() = all.filter { it.id in pictures }.take(MAX_FILMS).ifEmpty { all.take(1) }
@@ -111,11 +122,9 @@ fun AutoAdvance(featured: Featured, isPaused: Boolean, onNext: () -> Unit) {
     // Whoever has switched off animations does not want things to move by themselves.
     if (!isRunning || !ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
     lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-      // In steps of about a pixel. Drawing every frame would keep a slow TV busy for nothing.
-      for (step in 1..STEPS) {
-        delay(FILM_MS / STEPS)
-        featured.elapsed = step / STEPS.toFloat()
-      }
+      // With every frame, or it would be seen to move in steps. Only what shows it is drawn again for that.
+      val begin = withFrameMillis { it }
+      while (featured.elapsed < 1f) featured.elapsed = ((withFrameMillis { it } - begin) / FILM_MS.toFloat()).coerceAtMost(1f)
       next()
     }
   }
@@ -126,6 +135,35 @@ fun DrawScope.drawElapsed(featured: Featured, isCurrent: Boolean, topLeft: Offse
   val round = CornerRadius(size.height / 2)
   drawRoundRect(Ink.copy(alpha = 0.5f), topLeft, size, round)
   if (isCurrent && featured.elapsed > 0f) drawRoundRect(Lit, topLeft, size.copy(width = (size.width * featured.elapsed).coerceAtLeast(size.height)), round)
+}
+
+/** The same as a border of a picture with [corner]s, clockwise from the middle of the upper edge. */
+fun Modifier.elapsedBorder(featured: Featured, corner: Dp, width: Dp = 3.dp): Modifier = drawWithCache {
+  val line = Stroke(width.toPx(), cap = StrokeCap.Round)
+  val edge = width.toPx() / 2
+  val round = (corner.toPx() - edge).coerceAtLeast(0f)
+  val (right, bottom) = size.width - edge to size.height - edge
+  val around = Path().apply {
+    moveTo(size.width / 2, edge)
+    lineTo(right - round, edge)
+    arcTo(Rect(right - 2 * round, edge, right, edge + 2 * round), -90f, 90f, false)
+    lineTo(right, bottom - round)
+    arcTo(Rect(right - 2 * round, bottom - 2 * round, right, bottom), 0f, 90f, false)
+    lineTo(edge + round, bottom)
+    arcTo(Rect(edge, bottom - 2 * round, edge + 2 * round, bottom), 90f, 90f, false)
+    lineTo(edge, edge + round)
+    arcTo(Rect(edge, edge, edge + 2 * round, edge + 2 * round), 180f, 90f, false)
+    close()
+  }
+  val measure = PathMeasure().apply { setPath(around, false) }
+  val done = Path()
+  onDrawWithContent {
+    drawContent()
+    drawPath(around, Night.copy(alpha = 0.55f), style = line)
+    drawPath(around, Ink.copy(alpha = 0.38f), style = line)
+    done.reset()
+    if (featured.elapsed > 0f && measure.getSegment(0f, measure.length * featured.elapsed, done)) drawPath(done, Lit, style = line)
+  }
 }
 
 @Composable

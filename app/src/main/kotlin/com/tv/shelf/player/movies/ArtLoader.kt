@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
 
 /** The sizes the app needs of TMDB's pictures. */
 enum class ArtSize(val folder: String, val shrink: Int) {
-  CARD("w780", 2), SLIDE("w1280", 1)
+  CARD("w780", 2), SLIDE("w1280", 1), POSTER("w185", 1)
 }
 
 /** Fetches pictures from TMDB once and keeps them on the TV. */

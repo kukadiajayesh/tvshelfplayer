@@ -89,7 +89,7 @@ fun HomeScreen(state: LibraryState, all: AllInOne, films: Films, progress: Map<S
   val newest = remember(films) { films.featured }
   val ambience = LocalAmbience.current
   val featured = remember(newest) {
-    if (newest.isEmpty()) null else ambience.featured?.takeIf { it.all == newest } ?: Featured(newest).also { ambience.featured = it }
+    if (newest.isEmpty()) null else ambience.featured?.takeIf { it.all == newest } ?: Featured(newest, ambience.featured).also { ambience.featured = it }
   }
   if (featured != null) LoadPictures(featured)
   val content = remember(state, films, progress, featured, started, recent) { HomeContent(state, all, films, progress, featured, started, recent) }

@@ -9,7 +9,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
@@ -71,7 +70,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -351,9 +349,15 @@ private fun Hero(home: HomeContent, featured: Featured, actions: HomeActions, he
   val film = featured.current ?: return
   val movies = LocalMovies.current
   val layout = LocalLayout.current
-  // Whoever is choosing a film must not lose it, and further down nobody sees them.
+  // The selection is on one of the small pictures, and goes along.
   var isChoosing by remember { mutableStateOf(false) }
-  AutoAdvance(featured, isChoosing || isFar()) { featured.move(1) }
+  val thumbs = remember(featured) { featured.all.associate { it.id to FocusRequester() } }
+  fun next() {
+    featured.move(1)
+    if (isChoosing) featured.current?.let { thumbs.getValue(it.id).requestFocus() }
+  }
+  // Further down nobody sees them.
+  AutoAdvance(featured, isFar(), ::next)
   Box(Modifier.fillMaxWidth().height(height).then(if (layout.isTv) Modifier else Modifier.swipes(featured::move)).keepsSideways().padding(start = EdgeH, end = EdgeH, bottom = 24.dp)) {
     Column(Modifier.align(Alignment.BottomStart).widthIn(max = 440.dp)) {
       val info = movies[film.infoKey]
@@ -376,8 +380,16 @@ private fun Hero(home: HomeContent, featured: Featured, actions: HomeActions, he
         val isCurrent = index == featured.index
         Box(Modifier.size(if (isCurrent) 26.dp else 7.dp, 7.dp).drawBehind { drawElapsed(featured, isCurrent, Offset.Zero, size) })
       }
-    } else if (featured.films.size > 1) Row(Modifier.align(Alignment.BottomEnd).onFocusChanged { isChoosing = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-      featured.films.forEach { Thumb(it, featured, nameAndYear(it, movies[it.infoKey]).first, { actions.onFilm(it) }, focus) }
+    } else if (featured.films.size > 1) Row(
+      Modifier.align(Alignment.BottomEnd).onFocusChanged { isChoosing = it.hasFocus }.onPreviewKeyEvent {
+        // After the last one it begins again.
+        val isPastLast = it.key == Key.DirectionRight && isChoosing && featured.index == featured.films.lastIndex
+        if (isPastLast && it.type == KeyEventType.KeyDown) next()
+        isPastLast
+      },
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      featured.films.forEach { key(it.id) { Thumb(it, featured, movies[it.infoKey]?.poster, nameAndYear(it, movies[it.infoKey]).first, { actions.onFilm(it) }, focus, Modifier.focusRequester(thumbs.getValue(it.id))) } }
     }
   }
 }
@@ -400,24 +412,26 @@ private fun Modifier.swipes(onSwipe: (Int) -> Unit): Modifier {
 
 /** Shows its film as soon as it is selected, and opens it when pressed: on the way back to the buttons lie the other films. */
 @Composable
-private fun Thumb(film: Video, featured: Featured, name: String, onOpen: () -> Unit, focus: FocusMemory) {
-  val shape = RoundedCornerShape(8.dp)
+private fun Thumb(film: Video, featured: Featured, poster: String?, name: String, onOpen: () -> Unit, focus: FocusMemory, modifier: Modifier) {
+  val corner = 10.dp
+  val shape = RoundedCornerShape(corner)
   val isCurrent = featured.current?.id == film.id
   Pressable(
-    { if (isCurrent) onOpen() else featured.show(film) }, Modifier.size(64.dp, 36.dp).remembered(focus, "thumb|${film.id}").onFocusChanged { if (it.isFocused) featured.show(film) },
+    { if (isCurrent) onOpen() else featured.show(film) }, modifier.size(50.dp, 75.dp).remembered(focus, "thumb|${film.id}").onFocusChanged { if (it.isFocused) featured.show(film) },
     shape, rest = null, lift = 1.18f, label = name,
   ) {
-    val picture = featured.picture(film) ?: return@Pressable
+    val art = LocalContext.current.app.art
+    val upright by produceState(poster?.let { art.cached(it, ArtSize.POSTER) }, poster) { if (value == null && poster != null) value = art.load(poster, ArtSize.POSTER) }
+    // The one of the background is large enough to see already, and only stands in where there is no poster.
+    val picture = upright ?: featured.picture(film) ?: return@Pressable
     Image(
       remember(picture) { picture.asImageBitmap() }, null,
-      Modifier.fillMaxSize().graphicsLayer { this.shape = shape; clip = true; alpha = if (isCurrent) 1f else 0.62f }.then(if (isCurrent) Modifier.border(2.dp, Lit, shape) else Modifier)
-        .drawWithContent {
+      // The shadow lifts it off the picture of the film behind it.
+      Modifier.fillMaxSize().shadow(8.dp, shape, clip = true, ambientColor = Color.Black, spotColor = Color.Black)
+        .then(if (isCurrent) Modifier.elapsedBorder(featured, corner) else Modifier.drawWithContent {
           drawContent()
-          if (!isCurrent) return@drawWithContent
-          val inset = 7.dp.toPx()
-          drawRect(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.7f)))
-          drawElapsed(featured, isCurrent = true, Offset(inset, size.height - inset - 3.dp.toPx()), Size(size.width - 2 * inset, 3.dp.toPx()))
-        },
+          drawRect(Night.copy(alpha = 0.34f))
+        }),
       contentScale = ContentScale.Crop,
     )
   }
