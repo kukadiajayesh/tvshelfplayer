@@ -168,6 +168,10 @@ class OverFilm {
   var skip by mutableStateOf<Skip?>(null)
   val size = FilmSize()
   var decoding by mutableStateOf(Decoding.Automatic)
+  /** Whether the film plays in Dolby Vision. Null if there is no choice. */
+  var isDolbyVision by mutableStateOf<Boolean?>(null)
+  /** What it is without Dolby Vision, as far as the file says. */
+  var plainHdr = "HDR10"
   /** The button was pressed for this one, which is not in use yet. */
   var nextDecoding by mutableStateOf<Decoding?>(null)
   /** Then there is nothing to see but the controls, so they stay. */
@@ -218,7 +222,7 @@ fun BehindFilm(state: OverFilm) {
  * [still] takes a small picture of the film as it is now, if that is possible.
  */
 @Composable
-fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -> Unit, onStep: (direction: Int) -> Unit, onDecoding: (Decoding) -> Unit, onNextDecoding: () -> Unit, onSay: (String) -> Unit, onSkipPart: () -> Unit, onAside: (Float) -> Unit, onSubtitles: (lift: Float, controlsTop: Float) -> Unit, onZoom: (Float) -> Unit, still: suspend () -> FilmShot?) {
+fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -> Unit, onStep: (direction: Int) -> Unit, onDecoding: (Decoding) -> Unit, onNextDecoding: () -> Unit, onDolbyVision: (Boolean) -> Unit, onSay: (String) -> Unit, onSkipPart: () -> Unit, onAside: (Float) -> Unit, onSubtitles: (lift: Float, controlsTop: Float) -> Unit, onZoom: (Float) -> Unit, still: suspend () -> FilmShot?) {
   val aside = animateFloatAsState(if (state.next != null) 1f else 0f, settling(), label = "aside").value
   SideEffect { onAside(aside) }
   // In the corner all of it should be seen.
@@ -246,7 +250,7 @@ fun OverFilmScreen(state: OverFilm, onSkip: (direction: Int, repeatCount: Int) -
           onClick { toggle(); true }
         }
       )
-      AnimatedVisibility(state.isOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(220))) { Controls(state, player, onSkip, onStep, onDecoding, onNextDecoding, onSay) }
+      AnimatedVisibility(state.isOpen, enter = fadeIn(tween(180)), exit = fadeOut(tween(220))) { Controls(state, player, onSkip, onStep, onDecoding, onNextDecoding, onDolbyVision, onSay) }
       AnimatedVisibility(state.skip != null && !state.isOpen, Modifier.align(Alignment.BottomCenter), enter = fadeIn(tween(120)), exit = fadeOut(tween(220))) { SkipBar(state) }
       AnimatedVisibility(state.offer != null && !state.isOpen && state.skip == null, Modifier.align(Alignment.BottomEnd).padding(end = EdgeH, bottom = EdgeBottom + 30.dp), enter = fadeIn(tween(180)), exit = fadeOut(tween(180))) {
         val last = remember { arrayOfNulls<SkipOffer>(1) }
@@ -348,11 +352,11 @@ private fun SkipBar(state: OverFilm) {
   }
 }
 
-private enum class PlayerMenu { Subtitles, Sound, Picture, Decoder }
+private enum class PlayerMenu { Subtitles, Sound, Picture, Format, Decoder }
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit, onStep: (Int) -> Unit, onDecoding: (Decoding) -> Unit, onNextDecoding: () -> Unit, onSay: (String) -> Unit) {
+private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit, onStep: (Int) -> Unit, onDecoding: (Decoding) -> Unit, onNextDecoding: () -> Unit, onDolbyVision: (Boolean) -> Unit, onSay: (String) -> Unit) {
   val layout = LocalLayout.current
   // Changes with everything the player reports.
   var news by remember { mutableIntStateOf(0) }
@@ -421,6 +425,12 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
       if (texts.isNotEmpty()) Opener(PlayerMenu.Subtitles, Icons.Subtitles, "Subtitles", texts.firstOrNull { it.isSelected && !player.hasNoSubtitles }?.short ?: "Off", ::nextSubtitles)
       if (sounds.size > 1) Opener(PlayerMenu.Sound, Icons.Sound, "Sound", sounds.firstOrNull { it.isSelected }?.short ?: "")
       Opener(PlayerMenu.Picture, Icons.Picture, "Picture size", state.size.name, ::nextSize)
+      state.isDolbyVision?.let { isOn ->
+        Opener(PlayerMenu.Format, Icons.Film, "Format", if (isOn) "Dolby Vision" else state.plainHdr) {
+          onDolbyVision(!isOn)
+          onSay("Format: ${if (isOn) state.plainHdr else "Dolby Vision"}")
+        }
+      }
       Opener(PlayerMenu.Decoder, Icons.Chip, "Decoder", state.nextDecoding?.short ?: state.decoders.short(state.decoding), onNextDecoding)
     }
   }
@@ -464,13 +474,17 @@ private fun Controls(state: OverFilm, player: Player, onSkip: (Int, Int) -> Unit
       }
     }
     Menu(
-      menu != null, places[menu ?: last] ?: Rect.Zero, title = when (menu ?: last) { PlayerMenu.Subtitles -> "Subtitles"; PlayerMenu.Sound -> "Sound"; PlayerMenu.Picture -> "Picture size"; PlayerMenu.Decoder -> "In use now\n${state.decoders.details}" },
+      menu != null, places[menu ?: last] ?: Rect.Zero, title = when (menu ?: last) { PlayerMenu.Subtitles -> "Subtitles"; PlayerMenu.Sound -> "Sound"; PlayerMenu.Picture -> "Picture size"; PlayerMenu.Format -> "Format"; PlayerMenu.Decoder -> "In use now\n${state.decoders.details}" },
       choices = when (menu ?: last) {
         PlayerMenu.Subtitles -> {
           val texts = choices(C.TRACK_TYPE_TEXT)
           listOf(Choice("Off", isChosen = texts.none { it.isChosen }) { pick { noSubtitles() } }) + texts
         }
         PlayerMenu.Sound -> choices(C.TRACK_TYPE_AUDIO)
+        PlayerMenu.Format -> listOf(
+          Choice("Dolby Vision", "Adjusts the picture scene by scene", state.isDolbyVision == true) { if (state.isDolbyVision == false) onDolbyVision(true); close() },
+          Choice(state.plainHdr, "What else is in this film", state.isDolbyVision == false) { if (state.isDolbyVision == true) onDolbyVision(false); close() },
+        )
         PlayerMenu.Decoder -> Decoding.entries.map { kind ->
           val note = when (kind) {
             Decoding.Automatic -> "The app picks what works"

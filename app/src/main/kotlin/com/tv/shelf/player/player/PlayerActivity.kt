@@ -418,6 +418,14 @@ class PlayerActivity : ComponentActivity() {
     prepareAnew(player)
   }
 
+  /** For a film that has it, and can do without. */
+  private fun playInDolbyVision(isOn: Boolean) {
+    val player = player ?: return
+    renderers?.leavesOutDolbyVision = !isOn
+    over.isDolbyVision = isOn
+    prepareAnew(player)
+  }
+
   /** HW+ has FFmpeg open the file. Every other choice does so for a file that the player can't open. */
   private val opensWithFfmpeg get() = !hasFfmpegFailed && (over.decoding == Decoding.HardwarePlus || hasUsualFailed)
 
@@ -514,6 +522,12 @@ class PlayerActivity : ComponentActivity() {
         over.nextDecoding = null
         askedDecoding = Decoding.Automatic
         over.offer = null
+        over.isDolbyVision = null
+        // The next video has its decoder already if it had been made ready with the other choice.
+        if (renderers?.leavesOutDolbyVision == true) {
+          renderers?.leavesOutDolbyVision = false
+          isReopening = true
+        }
       }
       // Chosen for one video only.
       if (isNew) {
@@ -585,6 +599,12 @@ class PlayerActivity : ComponentActivity() {
         player.trackSelectionParameters = this@PlayerActivity.tracks.apply(tracks, player.trackSelectionParameters, chosenBefore)
         chosenBefore = emptyMap()
       }
+      // None for a moment while it starts anew, and the button should not go for that.
+      if (!tracks.isEmpty) {
+        val picture = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.getTrackFormat(0)
+        over.isDolbyVision = if (renderers?.hasBoth(picture) == true) renderers?.leavesOutDolbyVision == false else null
+      }
+      over.plainHdr = if ("hdr10+" in id.orEmpty().lowercase() || "hdr10plus" in id.orEmpty().lowercase()) "HDR10+" else "HDR10"
       val unsupported = listOf(C.TRACK_TYPE_VIDEO to "picture", C.TRACK_TYPE_AUDIO to "sound")
         .filter { (type, _) -> tracks.containsType(type) && !tracks.isTypeSupported(type, true) }
         .map { it.second }
@@ -974,7 +994,7 @@ class PlayerActivity : ComponentActivity() {
       val full = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
       addView(layer { BehindFilm(over) }, full)
       addView(playerView, full)
-      addView(layer { OverFilmScreen(over, onSkip = { direction, repeatCount -> player?.let { skip(it, direction, repeatCount) } }, onStep = { direction -> player?.let { step(it, direction) } }, onDecoding = ::decodeWith, onNextDecoding = ::decodeWithNext, onSay = { showMessage(it, 1_500) }, onSkipPart = ::skipPart, onAside = ::moveAside, onSubtitles = ::liftSubtitles, onZoom = ::zoomFilm, still = ::filmShot) }, full)
+      addView(layer { OverFilmScreen(over, onSkip = { direction, repeatCount -> player?.let { skip(it, direction, repeatCount) } }, onStep = { direction -> player?.let { step(it, direction) } }, onDecoding = ::decodeWith, onNextDecoding = ::decodeWithNext, onDolbyVision = ::playInDolbyVision, onSay = { showMessage(it, 1_500) }, onSkipPart = ::skipPart, onAside = ::moveAside, onSubtitles = ::liftSubtitles, onZoom = ::zoomFilm, still = ::filmShot) }, full)
     }
     setContentView(root)
   }

@@ -132,6 +132,8 @@ class ChosenRenderers(private val context: Context) : DefaultRenderersFactory(co
   @Volatile var decoding = Decoding.Automatic
   /** For this video the device's decoder is out of the question. */
   @Volatile var hasDeviceFailed = false
+  /** Plays films in Dolby Vision as what else is in them, which is HDR10 or HDR10+. */
+  @Volatile var leavesOutDolbyVision = false
   /** No longer leaves Dolby and the like to the TV. */
   @Volatile var isSoundStuck = false
   /** What the device says about its decoders for pictures, by name. */
@@ -151,6 +153,8 @@ class ChosenRenderers(private val context: Context) : DefaultRenderersFactory(co
         if (it.hardwareAccelerated) kinds[it.name] = Decoding.Hardware else if (it.softwareOnly) kinds[it.name] = Decoding.Software
       }
       when {
+        // Without one for this, the player takes the one for the HEVC that most of these films consist of.
+        type == MimeTypes.VIDEO_DOLBY_VISION && leavesOutDolbyVision -> emptyList()
         MimeTypes.isVideo(type) -> all.filter { decoding.allows(it.hardwareAccelerated, it.softwareOnly) }
         // Without one of the device's, FFmpeg gets it.
         (decoding == Decoding.Software || (notPassed + notDecoded).any { isSameSound(it, type) }) && MimeTypes.isAudio(type) && FfmpegLibrary.supportsFormat(type) -> emptyList()
@@ -176,6 +180,13 @@ class ChosenRenderers(private val context: Context) : DefaultRenderersFactory(co
 
   /** The TV or receiver plays this sound as it is. */
   fun soundPasses(format: Format?) { format?.sampleMimeType?.let(passing::worked) }
+
+  /** Whether this picture is in Dolby Vision that the device can show, and could as well be played without. */
+  fun hasBoth(format: Format?): Boolean = format?.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION && MediaCodecUtil.getAlternativeCodecMimeType(format) != null && try {
+    MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_DOLBY_VISION, false, false).isNotEmpty()
+  } catch (_: MediaCodecUtil.DecoderQueryException) {
+    false
+  }
 
   /** Whether FFmpeg could decode this picture here at all. */
   fun canFfmpeg(format: Format) = format.cryptoType == C.CRYPTO_TYPE_NONE && MimeTypes.isVideo(format.sampleMimeType) && FfmpegLibrary.supportsFormat(format.sampleMimeType!!) && !isTooLarge(format)
