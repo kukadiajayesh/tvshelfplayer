@@ -218,7 +218,10 @@ fun WideHome(home: HomeContent, actions: HomeActions, list: LazyListState, railW
             Column(Modifier.padding(start = EdgeH, end = EdgeH, top = EdgeTop, bottom = 20.dp)) {
               Row(Modifier.keepsSideways(left = rail).fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Text(stringResource(R.string.app_name), style = Type.Title.copy(fontSize = Type.Title.fontSize * 0.82f), maxLines = 1)
-                News(home.state.news, actions.onRefresh, isShort = layout.width < 560.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                  News(home.state.news, actions.onRefresh, isShort = layout.width < 560.dp)
+                  ViewerButton(actions.onAccount)
+                }
               }
               if (home.state.news.isProblem) Text(home.state.news.text, Modifier.padding(top = 8.dp), style = Type.Note, color = Alarm, maxLines = 2, overflow = TextOverflow.Ellipsis)
               if (featured != null) Carousel(home, featured, actions, focus, top) { isFar }
@@ -423,7 +426,11 @@ private fun BoxScope.Header(home: HomeContent, actions: HomeActions, isFar: () -
   Row(modifier.align(Alignment.TopCenter).fillMaxWidth().padding(start = EdgeH, end = EdgeH, top = EdgeTop), verticalAlignment = Alignment.CenterVertically) {
     Box(Modifier.weight(1f)) { if (layout.width >= 700.dp) Text(stringResource(R.string.app_name), style = Type.Row.copy(fontWeight = FontWeight.Bold), maxLines = 1) }
     tabs()
-    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { News(news, actions.onRefresh, isShort = layout.width < 880.dp) }
+    Row(Modifier.weight(1f), Arrangement.spacedBy(10.dp, Alignment.End), Alignment.CenterVertically) {
+      // As much room as it needs, but never that of the picture.
+      Box(Modifier.weight(1f, fill = false)) { News(news, actions.onRefresh, isShort = layout.width < 880.dp) }
+      ViewerButton(actions.onAccount)
+    }
   }
 }
 

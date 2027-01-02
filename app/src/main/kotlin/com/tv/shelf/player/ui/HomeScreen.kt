@@ -50,6 +50,7 @@ class HomeActions(
   val onSearch: () -> Unit,
   val onRefresh: () -> Unit,
   val onSettings: () -> Unit,
+  val onAccount: () -> Unit,
   val onAddPc: () -> Unit,
   val onDrive: () -> Unit,
   val onTorrent: () -> Unit,

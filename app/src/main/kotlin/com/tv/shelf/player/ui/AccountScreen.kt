@@ -20,19 +20,24 @@ fun AccountScreen(account: Account, onDone: () -> Unit) {
   val scope = rememberCoroutineScope()
   val choose = rememberLauncherForActivityResult(StartIntentSenderForResult()) { scope.launch { account.finishSignIn(it.data) } }
 
+  fun signIn(withFiles: Boolean) {
+    scope.launch { account.signIn(withFiles)?.let { choose.launch(IntentSenderRequest.Builder(it.intentSender).build()) } }
+  }
+
   MessageSheet {
     when (val now = state) {
       is AccountState.SignedOut ->
         if (now.isBusy) Message(Icons.User, "Signing in", "Choose your account if Google asks for it.", isWaiting = true)
         else Message(
           if (now.problem != null) Icons.Alert else Icons.User, "Sign in to $APP_NAME",
-          now.problem ?: "Then all your devices have the same.", "Sign in with Google",
-          { scope.launch { account.signIn()?.let { choose.launch(IntentSenderRequest.Builder(it.intentSender).build()) } } },
+          now.problem?.let { "$it You can also sign in without Drive and Photos." } ?: "Then all your devices have the same list, PCs, settings and progress.",
+          "Sign in with Google", { signIn(withFiles = true) },
           facts = listOf(
-            Icons.Torrent to "Your watch-later list, PCs, settings and progress",
-            Icons.Check to "The passwords of your PCs stay on this device",
+            Icons.Cloud to "Opens your Google Drive videos and the photos you pick",
+            Icons.Check to "Changes no files, and PC passwords stay on this device",
           ),
-          other = "Not now", onOther = onDone,
+          // Somebody may not want to share their files, or the Google Cloud project may not be allowed to ask for them.
+          other = if (now.problem != null) "Only the account" else "Not now", onOther = { if (now.problem != null) signIn(withFiles = false) else onDone() },
         )
       is AccountState.SignedIn -> {
         val text = when (val status = sync) {
@@ -41,8 +46,8 @@ fun AccountScreen(account: Account, onDone: () -> Unit) {
           is SyncStatus.Problem -> status.message
         }
         Message(
-          if (sync is SyncStatus.Problem) Icons.Alert else Icons.Check, "You are signed in", "${now.email}\n$text", "Done", onDone,
-          other = "Sign out", onOther = account::signOut,
+          if (sync is SyncStatus.Problem) Icons.Alert else Icons.Check, now.name.ifBlank { "You are signed in" }, "${now.email}\n$text", "Done", onDone,
+          other = "Sign out", onOther = account::signOut, viewer = now.takeIf { sync !is SyncStatus.Problem },
         )
       }
     }

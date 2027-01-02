@@ -246,6 +246,7 @@ private fun Screens() {
           onSearch = { open(SEARCH) },
           onRefresh = library::refresh,
           onSettings = { open(SETTINGS) },
+          onAccount = { open(ACCOUNT) },
           onAddPc = { open(NEW_PC) },
           onDrive = { open(DRIVE) },
           onTorrent = { open(TORRENT) },

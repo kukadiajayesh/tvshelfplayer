@@ -155,10 +155,12 @@ The free plan of Firebase is enough. You need to do this once:
 
 Without `google-services.json` the app works as before, and nobody is asked to sign in.
 
+The same sign-in also asks for Google Drive and Google Photos, so set those up first, as above. If Google refuses that, or you don't want it, choose **Only the account** the second time.
+
 - **The first time you sign in,** what is on the device and what is in the account are put together. Where both have chosen the same setting, the account wins, and for a video the newest place where you stopped.
 - **A removed PC** is removed on all your devices. One whose address or user changes asks for its password again on the others.
 - **Without internet** everything works as usual. Changes are sent the next time the app is open and online.
-- **Not now** is fine too: you find the account in **Settings > Your account** later, and sign out there. What is on the device stays there after that.
+- **Not now** is fine too: you find the account at the top of **Settings** later. Signed in, it shows your name there and your picture on Home, and you sign out there. What is on the device stays there after that.
 - **Another account** on the same device gets its own list and progress. Those of the account before leave the device, and are there again when it signs in. The PCs stay on the device, and are added to the new account too.
 
 ## Good to know

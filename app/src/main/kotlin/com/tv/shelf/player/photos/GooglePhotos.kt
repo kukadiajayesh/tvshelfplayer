@@ -232,7 +232,7 @@ class GooglePhotos(context: Context, private val folder: File, private val scope
 
   internal companion object {
     private const val API = "https://photospicker.googleapis.com/v1"
-    private const val PERMISSION = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
+    const val PERMISSION = "https://www.googleapis.com/auth/photospicker.mediaitems.readonly"
     /** At once. Each takes up about 1 MB here. */
     private const val MOST = 500
     /** Sharp enough on a 4K TV, where a photo rarely fills the whole width. */

@@ -92,9 +92,15 @@ fun NarrowHome(home: HomeContent, actions: HomeActions, list: LazyListState) {
     LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = 100.dp + layout.safeBottom), verticalArrangement = Arrangement.spacedBy(16.dp)) {
       item(key = "top") {
         Column {
-          if (Look.isMaterial) Text(stringResource(R.string.app_name), Modifier.padding(start = EdgeH, end = EdgeH, top = EdgeTop, bottom = 12.dp), style = Type.Title)
-          if (home.featured != null) FilmPager(home, home.featured, actions, (layout.height * 0.64f).coerceIn(380.dp, 600.dp))
-          else if (!Look.isMaterial) Spacer(Modifier.height(EdgeTop))
+          if (Look.isMaterial) Row(Modifier.fillMaxWidth().padding(start = EdgeH, end = EdgeH, top = EdgeTop, bottom = 12.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Text(stringResource(R.string.app_name), Modifier.weight(1f), style = Type.Title)
+            ViewerButton(actions.onAccount)
+          }
+          Box(Modifier.fillMaxWidth()) {
+            if (home.featured != null) FilmPager(home, home.featured, actions, (layout.height * 0.64f).coerceIn(380.dp, 600.dp))
+            else if (!Look.isMaterial) Spacer(Modifier.height(EdgeTop + 44.dp))
+            if (!Look.isMaterial) ViewerButton(actions.onAccount, Modifier.align(Alignment.TopEnd).padding(end = EdgeH, top = EdgeTop))
+          }
           Row(Modifier.padding(start = EdgeH, end = EdgeH, top = 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             val news = home.state.news
             Text(news.text, Modifier.weight(1f), style = Type.Note, color = if (news.isProblem) Alarm else Quiet)

@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
+import com.tv.shelf.player.account.AccountState
 import com.tv.shelf.player.data.Video
 import com.tv.shelf.player.gdrive.DriveFile
 import com.tv.shelf.player.gdrive.DriveStatus
@@ -89,8 +90,11 @@ internal fun Message(
   icon: ImageVector, title: String, text: String, action: String? = null, onAction: () -> Unit = {}, isWaiting: Boolean = false, facts: List<Pair<ImageVector, String>> = emptyList(),
   /** A second thing to do, beside the first or, where there is no room, below it. */
   other: String? = null, onOther: () -> Unit = {},
+  /** Whose account it is about, instead of the [icon]. */
+  viewer: AccountState.SignedIn? = null,
 ) {
-  Icon(icon, null, Modifier.size(if (LocalLayout.current.isLow) 44.dp else 60.dp))
+  val size = if (LocalLayout.current.isLow) 44.dp else 60.dp
+  if (viewer != null) ViewerPicture(viewer, size) else Icon(icon, null, Modifier.size(size))
   Text(title, Modifier.padding(top = 14.dp), style = Type.Title, textAlign = TextAlign.Center)
   Text(text, Modifier.padding(top = 8.dp), style = Type.balanced(Type.Lead), color = Ink.copy(alpha = 0.92f), textAlign = TextAlign.Center)
   if (isWaiting) Waiting(Modifier.padding(top = 26.dp))

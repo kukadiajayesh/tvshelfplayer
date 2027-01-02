@@ -61,14 +61,16 @@ private class Setting(
   val short: String, val status: String, val about: String,
   val isProblem: Boolean = false,
   /** Changes right here instead of opening something. */
-  val isSwitch: Boolean = false, val onClick: () -> Unit,
+  val isSwitch: Boolean = false,
+  /** Whose picture to show instead of the [icon]. */
+  val viewer: AccountState.SignedIn? = null, val onClick: () -> Unit,
 )
 
-/** Everything the videos come from: each PC, Google Drive, and the way to add another PC. Also what plays them. */
+/** Who is signed in, and everything the videos come from: each PC, Google Drive, and the way to add another PC. Also what plays them. */
 @Composable
 fun SettingsScreen(state: LibraryState, drive: DriveStatus, onPc: (PcConfig) -> Unit, onAdd: () -> Unit, onDrive: () -> Unit, player: String, onPlayer: () -> Unit, onAccount: () -> Unit) {
   val focus = rememberFocusMemory(
-    state.pcs.firstOrNull()?.let { "pc|${it.id}" } ?: "add",
+    if (LocalContext.current.app.account.isAvailable) "account" else state.pcs.firstOrNull()?.let { "pc|${it.id}" } ?: "add",
     // The one that was open may have been removed.
     exists = { key -> !key.startsWith("pc|") || state.pcs.any { key == "pc|${it.id}" } },
   )
@@ -128,8 +130,8 @@ fun SettingsScreen(state: LibraryState, drive: DriveStatus, onPc: (PcConfig) -> 
     isSwitch = true,
   ) { look.isMaterial = !look.isMaterial }
   // There is no glass in Material.
-  val others = listOfNotNull(viewer, playing, design, kind.takeIf { LookChoice.canBend && !look.isMaterial }, effects.takeIf { LookChoice.canBlur && !look.isMaterial })
-  val settings = pcs + google + add + others
+  val others = listOfNotNull(playing, design, kind.takeIf { LookChoice.canBend && !look.isMaterial }, effects.takeIf { LookChoice.canBlur && !look.isMaterial })
+  val settings = listOfNotNull(viewer) + pcs + google + add + others
   var selected by remember { mutableStateOf(focus.initial) }
   // The other design is made of other parts, and the selection would be lost with the old ones.
   val requesters = remember(settings.map { it.key }) { settings.associate { it.key to FocusRequester() } }
@@ -148,6 +150,7 @@ fun SettingsScreen(state: LibraryState, drive: DriveStatus, onPc: (PcConfig) -> 
 
   @Composable
   fun Lists(modifier: Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(20.dp)) {
+    if (viewer != null) PanelList { Row(viewer, 0, 1) }
     PanelList { (pcs + google + add).let { all -> all.forEachIndexed { index, it -> Row(it, index, all.size) } } }
     PanelList { others.forEachIndexed { index, it -> Row(it, index, others.size) } }
   }
@@ -180,7 +183,7 @@ fun SettingsScreen(state: LibraryState, drive: DriveStatus, onPc: (PcConfig) -> 
       ) { key ->
         val setting = settings.firstOrNull { it.key == key } ?: return@AnimatedContent
         Column {
-          Icon(setting.icon, null, Modifier.offset(x = (-9).dp).size(76.dp))
+          if (setting.viewer != null) ViewerPicture(setting.viewer, 76.dp) else Icon(setting.icon, null, Modifier.offset(x = (-9).dp).size(76.dp))
           Text(setting.name, Modifier.padding(top = 14.dp), style = Type.Title, maxLines = 2, overflow = TextOverflow.Ellipsis)
           Text(setting.status, Modifier.padding(top = 6.dp), style = Type.Button, color = if (setting.isProblem) Alarm else Ink, maxLines = 5, overflow = TextOverflow.Ellipsis)
           Text(setting.about, Modifier.padding(top = 10.dp), style = Type.Body, color = Ink.copy(alpha = 0.84f))
@@ -196,9 +199,12 @@ private fun accountSetting(account: Account, onClick: () -> Unit): Setting {
   val state by account.state.collectAsStateWithLifecycle()
   val sync by account.syncStatus.collectAsStateWithLifecycle()
   val about = "Your settings, PCs, torrents to watch later and where you stopped are the same on every device with this account."
-  val email = (state as? AccountState.SignedIn)?.email ?: return Setting("account", Icons.User, "Your account", "Signed out", "Signed out", "Sign in with Google. $about", onClick = onClick)
+  val viewer = state as? AccountState.SignedIn ?: return Setting("account", Icons.User, "Your account", "Signed out", "Signed out", "Sign in with Google. $about", onClick = onClick)
   val problem = (sync as? SyncStatus.Problem)?.message
-  return Setting("account", Icons.User, "Your account", if (problem != null) "Not working" else "Signed in", problem ?: "Signed in as $email", about, problem != null, onClick = onClick)
+  return Setting(
+    "account", Icons.User, viewer.label, if (problem != null) "Not working" else "Signed in", problem ?: viewer.email,
+    "$about Open it to sign out.", problem != null, viewer = viewer, onClick = onClick,
+  )
 }
 
 @Composable
@@ -212,7 +218,8 @@ private fun SettingRow(setting: Setting, shape: CornerBasedShape, modifier: Modi
     val ink = LocalContentColor.current
     val alarm = if (setting.isProblem && ink == Ink) Alarm else ink
     Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-      if (Look.isMaterial) Box(Modifier.size(44.dp).background(Panel.Button.warm, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) { Icon(setting.icon, null, Modifier.size(24.dp)) }
+      if (setting.viewer != null) ViewerPicture(setting.viewer, 44.dp)
+      else if (Look.isMaterial) Box(Modifier.size(44.dp).background(Panel.Button.warm, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) { Icon(setting.icon, null, Modifier.size(24.dp)) }
       else Icon(setting.icon, null, Modifier.size(26.dp))
       if (isFull) Column(Modifier.weight(1f)) {
         Text(setting.name, style = Type.Row)

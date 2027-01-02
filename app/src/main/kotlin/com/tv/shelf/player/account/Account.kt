@@ -4,6 +4,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Log
 import androidx.core.content.edit
 import com.google.firebase.FirebaseApp
@@ -20,13 +23,19 @@ import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.MemoryCacheSettings
 import com.tv.shelf.player.BuildConfig
 import com.tv.shelf.player.gdrive.GoogleAccess
+import com.tv.shelf.player.gdrive.GoogleDrive
 import com.tv.shelf.player.gdrive.SignInNeeded
+import com.tv.shelf.player.movies.Http
+import com.tv.shelf.player.photos.GoogleAlbums
+import com.tv.shelf.player.photos.GooglePhotos
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,19 +51,23 @@ import kotlinx.coroutines.withContext
 
 sealed interface AccountState {
   data class SignedOut(val isBusy: Boolean = false, val problem: String? = null) : AccountState
-  data class SignedIn(val email: String) : AccountState
+  data class SignedIn(val email: String, val name: String) : AccountState {
+    val label get() = name.ifBlank { email }
+  }
 }
 
 /**
  * The Google account that the viewer's settings and lists belong to. They are in a Firebase project that is built in from
  * google-services.json. Without that file nobody is asked to sign in, and everything stays on the device.
  *
- * Signing in goes the same way as for Google Drive: Credential Manager, which Firebase suggests, needs Android 14 on a TV.
+ * The same sign-in also opens Google Drive and Google Photos, unless the viewer leaves them out.
+ * It goes the same way as for Google Drive alone: Credential Manager, which Firebase suggests, needs Android 14 on a TV.
  */
-class Account(private val context: Context, private val scope: CoroutineScope, tables: (memory: SharedPreferences) -> List<Table>) {
+class Account(private val context: Context, private val scope: CoroutineScope, private val onSignIn: () -> Unit, tables: (memory: SharedPreferences) -> List<Table>) {
   val isAvailable = BuildConfig.FIREBASE_APP.isNotEmpty() && BuildConfig.FIREBASE_KEY.isNotEmpty() && BuildConfig.FIREBASE_PROJECT.isNotEmpty()
   private val saved = context.getSharedPreferences("account", Context.MODE_PRIVATE)
-  private val google by lazy { GoogleAccess(context, "openid email profile", "Google") }
+  private val google by lazy { GoogleAccess(context, ACCOUNT, "Google") }
+  private val everything by lazy { GoogleAccess(context, "$ACCOUNT ${GoogleDrive.READ_ONLY} ${GooglePhotos.PERMISSION} ${GoogleAlbums.PERMISSION}", "Google") }
   private val tables by lazy { tables(saved) }
   private val sync by lazy { Sync(this.tables, saved) }
   val syncStatus: StateFlow<SyncStatus> get() = sync.status
@@ -76,6 +89,11 @@ class Account(private val context: Context, private val scope: CoroutineScope, t
   private val mutableState = MutableStateFlow<AccountState>(AccountState.SignedOut())
   val state: StateFlow<AccountState> = mutableState
 
+  private val mutablePicture = MutableStateFlow<Bitmap?>(null)
+  /** The picture of the account, as soon as it is there. */
+  val picture: StateFlow<Bitmap?> = mutablePicture
+  private val pictureFile = context.filesDir.resolve("viewer-picture")
+
   /** Whether to ask for the account when the app starts. Once the viewer has answered, it can still be found in Settings. */
   val shouldAsk get() = isAvailable && !saved.getBoolean(ANSWERED, false)
   fun answered() = saved.edit { putBoolean(ANSWERED, true) }
@@ -95,17 +113,41 @@ class Account(private val context: Context, private val scope: CoroutineScope, t
           wasSignedIn = false
           isLeaving = false
           mutableState.value = AccountState.SignedOut()
+          mutablePicture.value = null
+          pictureFile.delete()
           return@collectLatest
         }
         wasSignedIn = true
         answered()
-        mutableState.value = AccountState.SignedIn(user.email.orEmpty())
+        mutableState.value = AccountState.SignedIn(user.email.orEmpty(), user.displayName.orEmpty())
         val before = saved.getString(VIEWER, null)
         if (before != user.uid) {
           if (before != null) tables.forEach { it.leave() }
           saved.edit { putString(VIEWER, user.uid) }
         }
-        sync.run(database.collection("users").document(user.uid))
+        coroutineScope {
+          launch { showPicture(user.photoUrl) }
+          sync.run(database.collection("users").document(user.uid))
+        }
+      }
+    }
+  }
+
+  /** First the one from the last time, which is there without the internet too. */
+  private suspend fun showPicture(address: Uri?) {
+    fun show() { BitmapFactory.decodeFile(pictureFile.path)?.let { mutablePicture.value = it } }
+    show()
+    // Google ends these links with the size it suggests, such as "=s96-c".
+    val url = address?.toString()?.replace(Regex("=s\\d+(-c)?$"), "=s$PICTURE-c") ?: return
+    if (address.scheme != "https" || address.host?.endsWith(".googleusercontent.com") != true) return
+    while (true) {
+      try {
+        val bytes = runInterruptible { Http.request("Google", url) }
+        pictureFile.writeBytes(bytes)
+        return show()
+      } catch (e: IOException) {
+        currentCoroutineContext().ensureActive()
+        delay(60_000)
       }
     }
   }
@@ -116,11 +158,14 @@ class Account(private val context: Context, private val scope: CoroutineScope, t
     awaitClose { auth.removeAuthStateListener(listener) }
   }
 
-  /** Returns Google's own screen if the viewer has to choose an account there first. Then call [finishSignIn]. */
-  suspend fun signIn(): PendingIntent? = unlessLeft {
+  /**
+   * Returns Google's own screen if the viewer has to choose an account there first. Then call [finishSignIn].
+   * Without [withFiles] it is only for the account, and not for Google Drive and Google Photos as well.
+   */
+  suspend fun signIn(withFiles: Boolean): PendingIntent? = unlessLeft {
     mutableState.value = AccountState.SignedOut(isBusy = true)
     try {
-      enter(runInterruptible(Dispatchers.IO) { google.token(choosesAccount = true) })
+      enter(runInterruptible(Dispatchers.IO) { (if (withFiles) everything else google).token(choosesAccount = true) })
       null
     } catch (e: SignInNeeded) {
       e.prompt
@@ -155,6 +200,7 @@ class Account(private val context: Context, private val scope: CoroutineScope, t
     try {
       // The rest happens when Firebase reports the new user.
       auth.signInWithCredential(GoogleAuthProvider.getCredential(null, token)).await()
+      onSignIn()
     } catch (e: FirebaseException) {
       Log.w("Account", "Not signed in", e)
       if (e is FirebaseAuthInvalidCredentialsException) runCatching { runInterruptible { google.forget(token) } }
@@ -174,6 +220,9 @@ class Account(private val context: Context, private val scope: CoroutineScope, t
   }
 
   private companion object {
+    const val ACCOUNT = "openid email profile"
+    /** As wide as the largest place for it, in pixels. */
+    const val PICTURE = 256
     const val ANSWERED = "has-answered"
     const val VIEWER = "viewer"
   }

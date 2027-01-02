@@ -50,7 +50,8 @@ class TvShelfPlayerApp : Application() {
   val gallery by lazy { Gallery(library, GooglePhotos(this, filesDir.resolve("google-photos"), scope), GoogleAlbums(this, filesDir.resolve("google-albums.json"), scope), drive, SavedAlbums(filesDir.resolve("photo-albums")), scope, cacheDir.resolve("photos")) }
   val explorer by lazy { Explorer(this, library, progress, gallery, drive, torrents, scope) }
   val account by lazy {
-    Account(this, scope) { memory ->
+    // It can be opened now as well, or belongs to somebody else.
+    Account(this, scope, onSignIn = { drive.refresh() }) { memory ->
       val pcs = PcsTable(library, memory)
       listOf(SettingsTable(this, memory), pcs, LaterTable(watchLater, memory), ProgressTable(progress, pcs, memory))
     }
