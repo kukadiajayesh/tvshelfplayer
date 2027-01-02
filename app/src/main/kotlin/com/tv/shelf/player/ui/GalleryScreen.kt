@@ -90,7 +90,6 @@ import androidx.tv.material3.Text
 import com.tv.shelf.player.app
 import com.tv.shelf.player.photos.Album
 import com.tv.shelf.player.photos.Drift
-import com.tv.shelf.player.photos.PICKED_SHARE
 import com.tv.shelf.player.photos.Photo
 import java.text.DateFormat
 import java.util.Date
@@ -158,7 +157,7 @@ fun GalleryScreen(onAlbum: (Album) -> Unit, onGoogle: () -> Unit) {
       }
       itemsIndexed(state.albums, key = { _, it -> it.id }) { _, album ->
         PictureCard(
-          album.name, if (several && album.share != PICKED_SHARE) "${photoCount(album.photos.size)} · ${album.place.substringBefore('\\')}" else photoCount(album.photos.size),
+          album.name, if (several && !album.isFromGoogle) "${photoCount(album.photos.size)} · ${album.place.substringBefore('\\')}" else photoCount(album.photos.size),
           rememberPhoto(album.photos.first()), { last = album.id; onAlbum(album) }, if (album.id == start?.id) Modifier.focusRequester(first) else Modifier, isStack = true,
         )
       }
@@ -205,13 +204,13 @@ fun AlbumScreen(album: Album) {
       item(key = "title", span = StaggeredGridItemSpan.FullLine) {
         Column(Modifier.padding(bottom = 8.dp)) {
           Text(album.name, style = Type.fitting(album.name, Type.Page), maxLines = 2, overflow = TextOverflow.Ellipsis)
-          Text(if (album.share == PICKED_SHARE) photoCount(album.photos.size) else breakable("${photoCount(album.photos.size)}, in ${album.place}"), Modifier.padding(top = 4.dp), style = Type.Note, color = Quiet)
+          Text(if (album.isFromGoogle) "${photoCount(album.photos.size)}, from Google Photos" else breakable("${photoCount(album.photos.size)}, in ${album.place}"), Modifier.padding(top = 4.dp), style = Type.Note, color = Quiet)
         }
       }
       itemsIndexed(album.photos, key = { _, it -> it.id }) { index, photo ->
         val picture = rememberPhoto(photo)
         // As the photo is, but nothing longer than a screen or flatter than a line of text. Until it is there nobody knows.
-        val shape = picture?.let { it.width.toFloat() / it.height } ?: loader.shape(photo) ?: (4f / 3)
+        val shape = picture?.let { it.width.toFloat() / it.height } ?: loader.shape(photo) ?: photo.shape ?: (4f / 3)
         PictureCard(
           photo.name, "photo ${index + 1} of ${album.photos.size}", picture, { last = index; shown = index },
           if (index == last) Modifier.focusRequester(focus) else Modifier, aspect = shape.coerceIn(0.56f, 2.4f), hasText = false,

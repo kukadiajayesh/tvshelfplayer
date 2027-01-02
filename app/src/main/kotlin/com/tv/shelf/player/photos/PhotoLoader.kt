@@ -20,8 +20,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
-/** Loads photos from wherever they are, and keeps small versions of them on the device. */
-class PhotoLoader(private val folder: File, private val read: suspend (Photo) -> ByteArray) {
+/** Loads photos from wherever they are, and keeps small versions of them on the device. [read] is told how many pixels are enough for the longer side. */
+class PhotoLoader(private val folder: File, private val read: suspend (Photo, side: Int) -> ByteArray) {
   private val memory = object : LruCache<String, Bitmap>(32 * 1024 * 1024) {
     override fun sizeOf(key: String, value: Bitmap) = value.byteCount
   }
@@ -65,7 +65,7 @@ class PhotoLoader(private val folder: File, private val read: suspend (Photo) ->
     val key = key(photo)
     if (synchronized(unreadable) { key in unreadable }) return null
     val bytes = try {
-      read(photo)
+      read(photo, maxOf(width, height))
     } catch (_: IOException) {
       return null
     } catch (_: OutOfMemoryError) {

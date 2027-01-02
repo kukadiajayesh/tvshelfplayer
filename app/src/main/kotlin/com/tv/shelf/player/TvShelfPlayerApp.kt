@@ -25,6 +25,7 @@ import com.tv.shelf.player.movies.Subjects
 import com.tv.shelf.player.movies.TitleStore
 import com.tv.shelf.player.movies.Tmdb
 import com.tv.shelf.player.photos.Gallery
+import com.tv.shelf.player.photos.GoogleAlbums
 import com.tv.shelf.player.photos.GooglePhotos
 import com.tv.shelf.player.player.OtherPlayers
 import com.tv.shelf.player.torrent.Torrents
@@ -45,7 +46,7 @@ class TvShelfPlayerApp : Application() {
   val thumbnails by lazy { ThumbnailLoader(cacheDir.resolve("stills"), drive) { share, path -> library.open(share, path) } }
 
   val look by lazy { LookChoice(getSharedPreferences("looks", MODE_PRIVATE)) }
-  val gallery by lazy { Gallery(library, GooglePhotos(this, filesDir.resolve("google-photos"), scope), drive, scope, cacheDir.resolve("photos")) }
+  val gallery by lazy { Gallery(library, GooglePhotos(this, filesDir.resolve("google-photos"), scope), GoogleAlbums(this, filesDir.resolve("google-albums.json"), scope), drive, scope, cacheDir.resolve("photos")) }
   val explorer by lazy { Explorer(this, library, progress, gallery, drive, torrents, scope) }
   val account by lazy {
     Account(this, scope) { memory ->

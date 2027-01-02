@@ -10,8 +10,13 @@ import java.io.InterruptedIOException
 
 /** What stands for the share of a photo that was picked from Google Photos and is on this device. */
 const val PICKED_SHARE = "gphotos:"
+/** The same for a photo in an album that was chosen in Google Photos, and that stays there. */
+const val LINKED_SHARE = "gambient:"
 
-data class Photo(val share: String, val path: String, val sizeBytes: Long, val modifiedMillis: Long, private val title: String? = null) {
+data class Photo(val share: String, val path: String, val sizeBytes: Long, val modifiedMillis: Long, private val title: String? = null,
+  /** The width for a height of 1, if somebody has told. */
+  val shape: Float? = null,
+) {
   val id get() = "$share\\$path"
   val name get() = title ?: path.substringAfterLast('\\')
 }
@@ -20,6 +25,8 @@ data class Photo(val share: String, val path: String, val sizeBytes: Long, val m
 data class Album(val share: String, val path: String, val name: String, val photos: List<Photo>) {
   val id get() = "$share\\$path"
   val newest get() = photos.first().modifiedMillis
+  /** And not on a PC. */
+  val isFromGoogle get() = share == PICKED_SHARE || share == LINKED_SHARE
   /** Where it is, as Windows writes it. */
   val place get() = "${driveLetter(share)?.let { "$it:" } ?: PcShare.name(share)}\\$path".trimEnd('\\')
 }

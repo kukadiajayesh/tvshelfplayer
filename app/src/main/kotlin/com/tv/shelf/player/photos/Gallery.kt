@@ -17,6 +17,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -25,13 +26,17 @@ import kotlinx.coroutines.withContext
 /** [silent] has the names of the PCs that did not answer, and [refused] what did not let the app in. */
 data class GalleryState(val albums: List<Album> = emptyList(), val isLooking: Boolean = false, val silent: List<String> = emptyList(), val refused: List<String> = emptyList())
 
-/** All albums of all PCs, and what was picked from Google Photos. The PCs are only looked for once the viewer opens the gallery, and not again for a while. */
-class Gallery(private val library: LibraryRepository, val google: GooglePhotos, drive: GoogleDrive, private val scope: CoroutineScope, cache: File) {
+/**
+ * All albums of all PCs, and what was picked or chosen in Google Photos. The PCs are only looked for once the viewer opens
+ * the gallery, and not again for a while.
+ */
+class Gallery(private val library: LibraryRepository, val google: GooglePhotos, val albums: GoogleAlbums, drive: GoogleDrive, private val scope: CoroutineScope, cache: File) {
   private val mutableState = MutableStateFlow(GalleryState())
   val state: StateFlow<GalleryState> = mutableState
-  val loader = PhotoLoader(cache) { photo ->
+  val loader = PhotoLoader(cache) { photo, side ->
     when (photo.share) {
       PICKED_SHARE -> withContext(Dispatchers.IO) { File(photo.path).readBytes() }
+      LINKED_SHARE -> albums.read(photo, side)
       DriveTree.SHARE -> drive.read(photo.path)
       else -> library.read(photo.share, photo.path, LARGEST)
     }
@@ -44,11 +49,13 @@ class Gallery(private val library: LibraryRepository, val google: GooglePhotos, 
 
   init {
     scope.launch {
-      google.album.collect { picked -> mutableState.update { s -> s.copy(albums = sorted(s.albums.filter { it.share != PICKED_SHARE } + listOfNotNull(picked))) } }
+      combine(google.album, albums.albums) { picked, linked -> listOfNotNull(picked) + linked }
+        .collect { fromGoogle -> mutableState.update { s -> s.copy(albums = sorted(s.albums.filter { !it.isFromGoogle } + fromGoogle)) } }
     }
   }
 
   fun refreshIfStale() {
+    albums.refreshIfStale()
     if (library.state.value.pcs != lookedOn) refresh(isAsked = false)
     else if (look?.isActive != true && (lookedAt == 0L || SystemClock.elapsedRealtime() - lookedAt > restMs)) refresh(isAsked = false)
   }
@@ -58,12 +65,13 @@ class Gallery(private val library: LibraryRepository, val google: GooglePhotos, 
 
   /** [isAsked] if the viewer wants it: then it also looks for newly shared drives. */
   fun refresh(isAsked: Boolean = true) {
+    if (isAsked) albums.refreshIfStale(isAsked = true)
     look?.cancel()
     val sources = library.sources(isFresh = isAsked)
     lookedOn = library.state.value.pcs
     val ids = lookedOn.map { it.id }.toSet()
     // Marked right away, so nobody takes the moment before it starts for the end.
-    mutableState.update { s -> s.copy(isLooking = true, silent = emptyList(), refused = emptyList(), albums = s.albums.filter { it.share == PICKED_SHARE || library.pcOf(it.share) in ids }) }
+    mutableState.update { s -> s.copy(isLooking = true, silent = emptyList(), refused = emptyList(), albums = s.albums.filter { it.isFromGoogle || library.pcOf(it.share) in ids }) }
     look = scope.launch {
       withContext(Dispatchers.IO) { loader.tidy() }
       val answered = coroutineScope {

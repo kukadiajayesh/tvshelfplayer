@@ -2,14 +2,23 @@ package com.tv.shelf.player
 
 import com.tv.shelf.player.photos.Album
 import com.tv.shelf.player.photos.Drift
+import com.tv.shelf.player.photos.LINKED_SHARE
+import com.tv.shelf.player.photos.PICKED_SHARE
+import com.tv.shelf.player.photos.Photo
 import com.tv.shelf.player.photos.PhotoScanner
+import com.tv.shelf.player.photos.decodeAlbums
+import com.tv.shelf.player.photos.decodeDevice
+import com.tv.shelf.player.photos.decodeItems
+import com.tv.shelf.player.photos.encodeAlbums
 import com.tv.shelf.player.photos.fitted
 import com.tv.shelf.player.smb.RemoteEntry
 import com.tv.shelf.player.smb.RemoteFiles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.json.JSONObject
 import org.junit.Test
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -49,6 +58,31 @@ class PhotosTest {
     assertFalse(PhotoScanner.isPhoto("button.png", 2_000))
     assertFalse(PhotoScanner.isPhoto("clip.mp4", 3_000_000))
     assertFalse(PhotoScanner.isPhoto("jpg", 3_000_000))
+  }
+
+  @Test fun readsTheAlbumsOfGooglePhotos() {
+    val fresh = decodeDevice(JSONObject("""{"id":"d1","settingsUri":"https://photos.google.com/x","pollingConfig":{"pollInterval":"7.5s"}}"""))
+    assertFalse(fresh.isSet)
+    assertTrue(fresh.sources.isEmpty())
+    assertEquals(7_500, fresh.pollMs)
+    val device = decodeDevice(JSONObject("""{"id":"d1","settingsUri":"u","mediaSourcesSet":true,"mediaSources":[{"id":"s1","displayName":"Goa"},{"id":"highlights"}]}"""))
+    assertEquals(listOf("Goa", "Google Photos"), device.sources.map { it.name })
+
+    val items = decodeItems("s1", JSONObject(
+      """{"mediaItems":[
+        {"id":"a","createTime":"2024-10-02T15:01:23Z","mediaFile":{"baseUrl":"https://lh3.googleusercontent.com/a","mimeType":"image/jpeg","mediaFileMetadata":{"width":4000,"height":3000}}},
+        {"id":"film","mediaFile":{"baseUrl":"https://lh3.googleusercontent.com/f","mimeType":"video/mp4"}},
+        {"id":"b","mediaFile":{"baseUrl":"https://lh3.googleusercontent.com/b"}},
+        {"id":"gone"}]}"""))
+    assertEquals(listOf("https://lh3.googleusercontent.com/a", "https://lh3.googleusercontent.com/b"), items.map { it.second })
+    assertEquals(4f / 3, items[0].first.shape!!, 0.001f)
+    assertNull(items[1].first.shape)
+    assertTrue(decodeItems("s1", JSONObject("{}")).isEmpty())
+
+    // As kept on the device. The addresses are not: they only work for an hour.
+    val albums = listOf(Album(LINKED_SHARE, "s1", "Goa", items.map { it.first }))
+    assertEquals(albums, decodeAlbums(encodeAlbums(albums)))
+    assertFalse("googleusercontent" in encodeAlbums(albums))
   }
 
   @Test fun movesPhotosWithoutLeavingGaps() {

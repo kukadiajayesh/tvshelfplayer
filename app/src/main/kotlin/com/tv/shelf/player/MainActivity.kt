@@ -260,7 +260,7 @@ private fun Screens() {
       }
       NEW_PC -> ConnectionScreen(PcConfig(), { library.connect(it, isNew = true) }, onRemove = null, onDone = ::back)
       GALLERY -> GalleryScreen(onAlbum = { open(ALBUM + it.id) }, onGoogle = { open(GOOGLE_PHOTOS) })
-      GOOGLE_PHOTOS -> GooglePhotosScreen(context.app.gallery.google, onDone = ::back)
+      GOOGLE_PHOTOS -> GooglePhotosScreen(context.app.gallery.google, context.app.gallery.albums, onDone = ::back)
       TORRENT -> TorrentScreen(progress) { context.startActivity(PlayerActivity.intent(context, it)) }
       ACCOUNT -> AccountScreen(context.app.account, onDone = ::back)
       DRIVE -> DriveScreen(context.app.drive, onFolder = { open("$DRIVE_FOLDER${it.id}|${it.name}") }, onPlay = ::playFile)
