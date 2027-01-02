@@ -48,14 +48,6 @@ object Warm {
 
 /** What the viewer has chosen about the looks of the app. */
 class LookChoice(private val saved: SharedPreferences) {
-  private var forced by mutableStateOf(saved.getBoolean(FORCED, false))
-  /** Glass to look through, of either kind, even where the device advises against it. It may be slow there. */
-  var isGlassForced: Boolean
-    get() = forced
-    set(value) {
-      forced = value
-      saved.edit { putBoolean(FORCED, value) }
-    }
   var isMaterial: Boolean
     get() = Look.isMaterial
     set(value) {
@@ -70,16 +62,26 @@ class LookChoice(private val saved: SharedPreferences) {
       saved.edit { putBoolean(LIQUID, value) }
     }
 
+  private var hasSolidPanels by mutableStateOf(saved.getBoolean(SOLID, false))
+  /** For a TV that is too slow to draw what is behind a panel. Only for this device. */
+  var isSolid: Boolean
+    get() = hasSolidPanels
+    set(value) {
+      hasSolidPanels = value
+      saved.edit { putBoolean(SOLID, value) }
+    }
+
   /** They may also be chosen on another device of the viewer. Android forgets a listener that nobody keeps. */
   private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> load() }
 
   init {
+    // Once there was a setting to turn glass on. Now a TV always has it, unless the viewer chooses solid panels.
+    if (saved.contains(FORCED)) saved.edit { remove(FORCED) }
     load()
     saved.registerOnSharedPreferenceChangeListener(listener)
   }
 
   private fun load() {
-    forced = saved.getBoolean(FORCED, false)
     Look.isMaterial = saved.getBoolean(MATERIAL, false)
     Look.isLiquid = canBlur && saved.getBoolean(LIQUID, false)
   }
@@ -87,6 +89,7 @@ class LookChoice(private val saved: SharedPreferences) {
   companion object {
     private const val FORCED = "force-glass"
     private const val MATERIAL = "material"
+    private const val SOLID = "solid-panels"
     private const val LIQUID = "liquid-glass"
     /** Nothing before Android 12 can blur at all. */
     val canBlur = Build.VERSION.SDK_INT >= 31

@@ -38,7 +38,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -112,29 +111,20 @@ fun SettingsScreen(state: LibraryState, drive: DriveStatus, onPc: (PcConfig) -> 
   val playing = Setting("player", Icons.Film, "Video player", player, if (player == APP_NAME) "$player, built in" else player, "What opens when you play something. Other players on this device work too.", onClick = onPlayer)
   val viewer = if (app.account.isAvailable) accountSetting(app.account, onAccount) else null
   val look = app.look
-  val isForced = look.isGlassForced
-  val isGlassOn = LocalCanFrost.current
-  val kind = Setting(
-    "kind", Icons.Glass, "Kind of glass", if (look.isLiquid) "Liquid" else "Frosted",
-    (if (look.isLiquid) "Liquid" else "Frosted") + if (isGlassOn) "" else ", but glass is off for this device",
-    (if (look.isLiquid) "Clear panels ${if (LookChoice.canBend) "that bend what is behind them along their edges" else "with bright edges"}. Press to go back to frosted glass."
-    else "Panels blur what is behind them. Press for liquid glass, which is clearer and ${if (LookChoice.canBend) "bends the light along its edges" else "has bright edges"}.") +
-      if (isGlassOn) "" else " To see it, switch Glass effects to always on.",
-    isSwitch = true,
-  ) { look.isLiquid = !look.isLiquid }
-  val effects = Setting(
-    "glass", Icons.Panes, "Glass effects", if (isForced) "Always on" else "Automatic",
-    if (isForced) "Always on" else if (isGlassOn) "Automatic, on for this device" else "Automatic, off for this device",
-    if (isForced) "Panels let through what is behind them. If moving around feels slow, switch back to automatic." else "Automatic follows what this device recommends. Switch it to always on to look through the glass anyway. That can be slower.",
-    isSwitch = true,
-  ) { look.isGlassForced = !isForced }
-  val design = Setting(
-    "design", Icons.Look, "Design", if (look.isMaterial) "Material" else "Glass", if (look.isMaterial) "Material 3 Expressive" else "Glass",
-    if (look.isMaterial) "Warm colors, and shapes that change with the selection. Press to go back to glass." else "Panels of glass over the picture of a film. Press for Material 3 Expressive, with warm colors and changing shapes.",
-    isSwitch = true,
-  ) { look.isMaterial = !look.isMaterial }
-  // There is no glass in Material.
-  val others = listOfNotNull(playing, design, kind.takeIf { LookChoice.canBlur && !look.isMaterial }, effects.takeIf { LookChoice.canBlur && !look.isMaterial })
+  val context = LocalContext.current
+  val isGlass = rememberCanFrost()
+  // Anywhere else the device itself says whether it is fast enough for glass.
+  val canChooseSolid = LookChoice.canBlur && context.isTv
+  val hasGlass = isGlass || canChooseSolid
+  val name = if (look.isMaterial) "Material" else if (!isGlass) "Solid panels" else if (look.isLiquid) "Liquid glass" else "Frosted glass"
+  var isThemeOpen by remember { mutableStateOf(false) }
+  var themePlace by remember { mutableStateOf(Rect.Zero) }
+  val theme = Setting(
+    "theme", Icons.Look, "Preferred theme", name, name,
+    if (look.isMaterial) "Warm colors, and shapes that change with the selection."
+    else if (isGlass) "Panels of glass over the picture of a film." + if (canChooseSolid) " If moving around feels slow, choose solid panels." else "" else "Dark panels over the picture of a film. Nothing shows through them, which is the fastest.",
+  ) { isThemeOpen = !isThemeOpen }
+  val others = listOf(playing, theme)
   val settings = listOfNotNull(viewer) + pcs + google + add + others
   var selected by remember { mutableStateOf(focus.initial) }
   // The other design is made of other parts, and the selection would be lost with the old ones.
@@ -145,18 +135,40 @@ fun SettingsScreen(state: LibraryState, drive: DriveStatus, onPc: (PcConfig) -> 
     if (shownDesign == look.isMaterial) return@LaunchedEffect
     shownDesign = look.isMaterial
     withFrameNanos {}
-    if (needsFocus()) requesters["design"]?.requestFocus()
+    if (needsFocus()) requesters["theme"]?.requestFocus()
   }
   val shown = settings.firstOrNull { it.key == selected } ?: settings.first()
 
   @Composable
-  fun Row(setting: Setting, index: Int, count: Int) = SettingRow(setting, rowShape(index, count), Modifier.focusRequester(requesters.getValue(setting.key)).remembered(focus, setting.key).onFocusChanged { if (it.hasFocus) selected = setting.key }, isFull = !LocalLayout.current.isTv)
+  fun Row(setting: Setting, index: Int, count: Int) = SettingRow(setting, rowShape(index, count), Modifier.focusRequester(requesters.getValue(setting.key)).then(if (setting.key == "theme") Modifier.onGloballyPositioned { themePlace = it.boundsInRoot() } else Modifier).remembered(focus, setting.key).onFocusChanged { if (it.hasFocus) selected = setting.key }, isFull = !LocalLayout.current.isTv)
 
   @Composable
   fun Lists(modifier: Modifier) = Column(modifier, verticalArrangement = Arrangement.spacedBy(20.dp)) {
     if (viewer != null) PanelList { Row(viewer, 0, 1) }
     PanelList { (pcs + google + add).let { all -> all.forEachIndexed { index, it -> Row(it, index, all.size) } } }
     PanelList { others.forEachIndexed { index, it -> Row(it, index, others.size) } }
+  }
+
+  @Composable
+  fun Themes() {
+    fun pick(isMaterial: Boolean = false, isLiquid: Boolean = look.isLiquid, isSolid: Boolean = look.isSolid) {
+      isThemeOpen = false
+      look.isLiquid = isLiquid
+      look.isSolid = isSolid
+      look.isMaterial = isMaterial
+    }
+    Menu(
+      isThemeOpen, themePlace, "Preferred theme",
+      listOfNotNull(
+        Choice("Frosted glass", "Blurs what is behind it", name == "Frosted glass") { pick(isLiquid = false, isSolid = false) }.takeIf { hasGlass },
+        Choice("Liquid glass", "Clearer, with bright edges", name == "Liquid glass") { pick(isLiquid = true, isSolid = false) }.takeIf { hasGlass },
+        Choice("Solid panels", "The fastest", name == "Solid panels") { pick(isSolid = canChooseSolid) }.takeIf { canChooseSolid || !hasGlass },
+        Choice("Material", "Warm colors, changing shapes", name == "Material") { pick(isMaterial = true) },
+      ),
+      onClose = { isThemeOpen = false }, requesters.getValue("theme"),
+      // It lies over other words, which must not show through.
+      panel = Panel.OverFilm,
+    )
   }
 
   AmbientBackground()
@@ -171,6 +183,7 @@ fun SettingsScreen(state: LibraryState, drive: DriveStatus, onPc: (PcConfig) -> 
       TopEdge(scroll.canScrollBackward)
       BackButton(Modifier.align(Alignment.TopStart))
     }
+    Themes()
     return
   }
   Row(Modifier.fillMaxSize().padding(horizontal = EdgeH), Arrangement.spacedBy(48.dp)) {
@@ -196,6 +209,7 @@ fun SettingsScreen(state: LibraryState, drive: DriveStatus, onPc: (PcConfig) -> 
     }
     Lists(Modifier.weight(0.58f).widthIn(max = 640.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(top = EdgeTop + 6.dp, bottom = EdgeBottom, start = 10.dp, end = 10.dp))
   }
+  Themes()
 }
 
 @Composable

@@ -9,7 +9,6 @@ import com.tv.shelf.player.data.ProgressStore
 import com.tv.shelf.player.data.changes
 import com.tv.shelf.player.torrent.WatchLater
 import java.util.UUID
-import com.tv.shelf.player.ui.isTv
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -69,8 +68,6 @@ class SettingsTable(context: Context, memory: SharedPreferences) : Table("settin
     choices = mapOf(
       "material" to Choice(looks, "material", false),
       "liquid-glass" to Choice(looks, "liquid-glass", false),
-      // Only among TVs, or among the rest: glass that is fine on a phone can make a TV slow.
-      (if (context.isTv) "force-glass-tv" else "force-glass") to Choice(looks, "force-glass", false),
       "player" to Choice(player, "preferred", true),
       "audio" to Choice(tracks, "audio", true),
       "subtitles" to Choice(tracks, "text", true),

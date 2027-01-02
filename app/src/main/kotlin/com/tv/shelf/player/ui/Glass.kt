@@ -67,10 +67,10 @@ val LocalCanFrost = staticCompositionLocalOf { false }
 
 /**
  * Whether the device can blur what is behind a panel. Before Android 12 it cannot. Later ones say so themselves:
- * no if the maker found them too slow for it, as many TVs, or while they save battery.
+ * no if the maker found them too slow for it, as many TVs, or while they save battery. On a TV the viewer decides.
  */
 @Composable
-fun rememberCanFrost(): Boolean = if (Build.VERSION.SDK_INT >= 31) rememberIsBlurEnabled() || LocalContext.current.app.look.isGlassForced else false
+fun rememberCanFrost(): Boolean = if (Build.VERSION.SDK_INT >= 31) rememberIsBlurEnabled() || LocalContext.current.run { isTv && !app.look.isSolid } else false
 
 @RequiresApi(31)
 @Composable
